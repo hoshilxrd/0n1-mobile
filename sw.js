@@ -1,4 +1,4 @@
-const CACHE_NAME = '0n1-mobile-shell-v1';
+const CACHE_NAME = '0n1-mobile-shell-v2';
 const SHELL_ASSETS = [
   './',
   './index.html',
