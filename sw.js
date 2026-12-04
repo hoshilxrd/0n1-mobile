@@ -1,9 +1,9 @@
-const CACHE_NAME = '0n1-mobile-shell-v7';
+const CACHE_NAME = '0n1-mobile-shell-v8';
 const SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=7',
-  './app.js?v=7',
+  './styles.css?v=8',
+  './app.js?v=8',
   './manifest.webmanifest',
   './fonts/inter-cyrillic.woff2',
   './fonts/inter-latin.woff2',
