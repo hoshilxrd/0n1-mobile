@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="0N1 Hub" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=2" />
   <title>0N1 Hub</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -239,17 +239,21 @@
           </div>
         </div>
 
-        <div class="card">
-          <div class="card-eyebrow">
-            <span>Поделиться с iPhone 16</span>
-            <span class="tag-mono">iOS Команды</span>
+        <details class="card share-guide-card">
+          <summary class="card-eyebrow share-guide-sum">
+            <span>Как кидать ссылки через «Поделиться»</span>
+            <span class="tag-mono">iOS Команды ▾</span>
+          </summary>
+          <ol class="guide-steps">
+            <li>Открой штатное приложение <strong>Команды</strong> на iPhone → нажми <strong>+</strong> → назови <strong>В 0N1 Hub</strong>.</li>
+            <li>Нажми внизу <strong>(i)</strong> → включи <strong>Показать на листе «Поделиться»</strong> (выбери <em>URL</em> и <em>Текст</em>).</li>
+            <li>Добавь 3 блока: <strong>Кодировать URL</strong> (вход: <em>Входные данные</em>) → <strong>URL</strong> (вставь префикс ниже + сразу за ним переменную <em>Кодированный URL</em>) → <strong>Открыть URL-адреса</strong>.</li>
+          </ol>
+          <div class="share-copy-row">
+            <code class="share-url-box" id="shareSchemeBox">—</code>
+            <button type="button" class="action-chip" id="copyShareUrlBtn">Копировать</button>
           </div>
-          <p class="sync-hint">
-            Чтобы кидать ссылки и видосы из Safari, YouTube, TikTok или Telegram прямо в Личные заметки, добавь Команду iOS, которая открывает этот адрес:
-          </p>
-          <code class="share-url-box" id="shareSchemeBox">—</code>
-          <button type="button" class="action-chip" id="copyShareUrlBtn" style="align-self:flex-start">Копировать шаблон</button>
-        </div>
+        </details>
 
         <div class="signature-row">
           <div class="scramble-sign" id="scrambleSignSync" role="button" tabindex="0"></div>
