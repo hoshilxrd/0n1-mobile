@@ -11,7 +11,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=3" />
   <title>0N1 Hub</title>
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <link rel="stylesheet" href="styles.css?v=5" />
 </head>
 <body>
   <!-- Fast Cinematic CMD Scramble Boot Screen (no password prompt, ~0.7s) -->
@@ -245,19 +245,18 @@
           </div>
         </div>
 
-        <details class="card share-guide-card">
+        <details class="card share-guide-card" open>
           <summary class="card-eyebrow share-guide-sum">
-            <span>Как кидать ссылки через «Поделиться»</span>
-            <span class="tag-mono">iOS Команды ▾</span>
+            <span>Поделиться в 0N1 Hub (без Safari)</span>
+            <span class="tag-mono">iOS Команда ▾</span>
           </summary>
           <ol class="guide-steps">
-            <li>Открой штатное приложение <strong>Команды</strong> на iPhone → нажми <strong>+</strong> → назови <strong>В 0N1 Hub</strong>.</li>
-            <li>Нажми внизу <strong>(i)</strong> → включи <strong>Показать на листе «Поделиться»</strong> (выбери <em>URL</em> и <em>Текст</em>).</li>
-            <li>Добавь 3 блока: <strong>Кодировать URL</strong> (вход: <em>Входные данные</em>) → <strong>URL</strong> (вставь префикс ниже + сразу за ним переменную <em>Кодированный URL</em>) → <strong>Открыть URL-адреса</strong>.</li>
+            <li>Нажми <strong>Скопировать токен</strong>, затем <strong>Установить команду</strong> → вставь токен в окне iOS → <strong>Добавить команду</strong>.</li>
+            <li>Чтобы закрепить наверху: нажми <em>Поделиться</em> в любом приложении → вниз → <strong>Править действия</strong> → <strong>+</strong> рядом с <strong>0N1 Hub</strong>.</li>
           </ol>
           <div class="share-copy-row">
-            <code class="share-url-box" id="shareSchemeBox">—</code>
-            <button type="button" class="action-chip" id="copyShareUrlBtn">Копировать</button>
+            <button type="button" class="action-chip" id="copyShortcutTokenBtn">Скопировать токен</button>
+            <a class="btn-primary sm" style="display:inline-flex;align-items:center;text-decoration:none" href="0N1-Hub.shortcut" target="_blank" rel="noopener">Установить команду</a>
           </div>
         </details>
 
@@ -336,6 +335,6 @@
   <!-- Toast Bar -->
   <div class="toast-bar hidden" id="toastBar"></div>
 
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
