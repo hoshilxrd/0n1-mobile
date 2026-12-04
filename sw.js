@@ -1,12 +1,14 @@
-const CACHE_NAME = '0n1-mobile-shell-v6';
+const CACHE_NAME = '0n1-mobile-shell-v7';
 const SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6',
-  './app.js?v=6',
+  './styles.css?v=7',
+  './app.js?v=7',
   './manifest.webmanifest',
   './fonts/inter-cyrillic.woff2',
   './fonts/inter-latin.woff2',
+  './fonts/jetbrains-mono-cyrillic.woff2',
+  './fonts/jetbrains-mono-latin.woff2',
   './icons/icon-180.png?v=3',
   './icons/icon-512.png?v=3'
 ];
@@ -33,10 +35,11 @@ self.addEventListener('fetch', event => {
   // Never intercept GitHub API calls (handled cleanly by app + IndexedDB)
   if (url.hostname === 'api.github.com') return;
 
-  // Same-origin shell files: network-first so updates arrive automatically, fallback to cache offline
+  // Same-origin shell files: bypass GitHub Pages 10-min HTTP cache so UI updates land immediately without reinstalling PWA
   if (url.origin === self.location.origin) {
+    const isCode = req.mode === 'navigate' || /\.(html|css|js|webmanifest)(\?|$)/i.test(url.pathname);
     event.respondWith(
-      fetch(req)
+      fetch(isCode ? new Request(req, { cache: 'no-cache' }) : req)
         .then(resp => {
           if (resp && resp.ok) {
             const copy = resp.clone();
