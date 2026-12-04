@@ -1784,6 +1784,26 @@
     $('vaultMediaPicker').click();
   });
 
+  $('vaultPasteBtn')?.addEventListener('click', async () => {
+    try {
+      const txt = (await navigator.clipboard.readText()).trim();
+      if (!txt) { showToast('Буфер пуст'); return; }
+      if (/^https?:\/\//i.test(txt) || /^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(txt)) {
+        $('vaultNewUrl').value = txt;
+        if (!$('vaultNewTitle').value.trim()) $('vaultNewTitle').value = extractDomainTitle(txt);
+        state.vaultComposerCat = 'Ссылки';
+        renderVault();
+        showToast('Ссылка вставлена');
+      } else {
+        $('vaultNewBody').value = ($('vaultNewBody').value ? $('vaultNewBody').value + '\n' : '') + txt;
+        autoSizeTextarea($('vaultNewBody'));
+        showToast('Текст вставлен');
+      }
+    } catch {
+      showToast('Разреши вставку или вставь в поле вручную');
+    }
+  });
+
   $('vaultMediaPicker').addEventListener('change', async e => {
     const files = [...(e.target.files || [])];
     if (!files.length) return;
