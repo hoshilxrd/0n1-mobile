@@ -1,0 +1,24 @@
+{
+  "name": "0N1 Hub",
+  "short_name": "0N1 Hub",
+  "description": "Мобильный 0N1 Hub — проекты, идеи, баги и личные заметки by 0N1",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d0d0e",
+  "theme_color": "#0d0d0e",
+  "icons": [
+    {
+      "src": "icons/icon-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

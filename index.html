@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <meta name="theme-color" content="#0d0d0e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="0N1 Hub" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
+  <title>0N1 Hub</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Fast Cinematic CMD Scramble Boot Screen (no password prompt, ~0.7s) -->
+  <div class="boot-overlay" id="bootOverlay" aria-hidden="true">
+    <div class="boot-terminal">
+      <div class="boot-head" id="bootHead"></div>
+      <div class="boot-row"><span class="boot-key">USER</span><span class="boot-sep">&gt;</span><span class="boot-val" id="bootUser"></span></div>
+      <div class="boot-row"><span class="boot-key">PASS</span><span class="boot-sep">&gt;</span><span class="boot-val" id="bootPass"></span></div>
+      <div class="boot-row"><span class="boot-key">ACCESS</span><span class="boot-sep">&gt;</span><span class="boot-val boot-access" id="bootAccess"></span></div>
+    </div>
+  </div>
+
+  <div class="mobile-shell">
+    <!-- Top Header Bar (respects iPhone 16 Dynamic Island safe-area) -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button type="button" class="back-btn hidden" id="backToListBtn" aria-label="Назад">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          <span>Проекты</span>
+        </button>
+        <div class="brand-title" id="topbarBrand">
+          <span class="brand-dot"></span>
+          <span id="topbarTitleText">0N1 Hub</span>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span class="sync-pill" id="topSyncPill" title="Статус синхронизации">
+          <span class="sync-dot" id="topSyncDot"></span>
+          <span id="topSyncLabel">—</span>
+        </span>
+        <button type="button" class="icon-btn" id="topRefreshBtn" aria-label="Синхронизировать">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Viewport -->
+    <main class="main-scroll" id="mainScroll">
+      <!-- ==================== VIEW 1: PROJECTS LIST ==================== -->
+      <section class="view-pane" id="viewProjects">
+        <div class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7" /><line x1="20" y1="20" x2="16.2" y2="16.2" />
+          </svg>
+          <input class="search-input" id="projSearchInput" type="search" placeholder="Поиск проектов..." autocomplete="off" />
+        </div>
+
+        <!-- Spring Tab Pill (Programs / Extensions) -->
+        <nav class="tabs" id="catTabs" role="tablist">
+          <span class="tab-indicator" id="catPill"></span>
+          <button type="button" role="tab" data-cat="programs" aria-selected="true">
+            Программы <span class="tab-count" id="countPrograms">0</span>
+          </button>
+          <button type="button" role="tab" data-cat="extensions" aria-selected="false">
+            Расширения <span class="tab-count" id="countExtensions">0</span>
+          </button>
+        </nav>
+
+        <!-- Sort + Add Bar -->
+        <div class="list-toolbar">
+          <div class="sort-chips" id="sortChips">
+            <button type="button" class="sort-chip active" data-sort="lastDev">Разработка</button>
+            <button type="button" class="sort-chip" data-sort="ideas">С идеями</button>
+            <button type="button" class="sort-chip" data-sort="name">А–Я</button>
+          </div>
+          <button type="button" class="mini-add-btn" id="openAddProjBtn">+ Проект</button>
+        </div>
+
+        <div class="project-list" id="projectList"></div>
+        <div class="signature-row">
+          <div class="scramble-sign" id="scrambleSignProj" role="button" tabindex="0"></div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 1B: PROJECT DETAIL ==================== -->
+      <section class="view-pane hidden" id="viewDetail">
+        <div class="detail-head-card">
+          <div class="detail-title-line">
+            <h1 class="detail-name" id="detailName">—</h1>
+            <input class="version-input" id="detailVersion" type="text" placeholder="версия" />
+          </div>
+          <div class="stage-row">
+            <div class="stage-picker" id="stagePicker">
+              <button type="button" class="stage-chip ALPHA" data-stage="ALPHA">ALPHA</button>
+              <button type="button" class="stage-chip BETA" data-stage="BETA">BETA</button>
+              <button type="button" class="stage-chip STABLE" data-stage="STABLE">STABLE</button>
+              <button type="button" class="stage-chip FINAL" data-stage="FINAL">FINAL</button>
+            </div>
+            <button type="button" class="scramble-track-btn" id="scrambleTrackBtn">
+              <span class="scramble-track-box" id="scrambleTrackBox"></span>
+              <span>by 0N1</span>
+            </button>
+          </div>
+          <div class="detail-dates-row">
+            <span>Созд. <strong id="detailCreated">—</strong></span>
+            <span>Обн. <strong id="detailLastDev">—</strong></span>
+            <button type="button" class="inline-del-proj" id="deleteProjBtn">Удалить</button>
+          </div>
+        </div>
+
+        <!-- Last Changes + History -->
+        <div class="card">
+          <div class="card-eyebrow clickable" id="historyToggleBtn">
+            <span>Последние изменения <span class="chev" id="historyChevron">▾</span></span>
+            <span class="tag-mono" id="historyCountTag">История · 0</span>
+          </div>
+          <textarea class="clean-area" id="detailChanges" rows="2" placeholder="Кратко о последних изменениях..."></textarea>
+          <div class="history-drawer hidden" id="historyDrawer">
+            <ul class="history-list" id="historyList"></ul>
+          </div>
+        </div>
+
+        <!-- Ideas Card -->
+        <div class="card">
+          <div class="card-eyebrow">
+            <span class="eyebrow-title ideas">Идеи</span>
+            <span class="task-counter" id="ideasCount">0/0</span>
+          </div>
+          <ul class="task-ul" id="ideasList"></ul>
+          <div class="draft-thumbs hidden" id="ideaDraftThumbs"></div>
+          <div class="task-add-row">
+            <span class="task-bullet" style="background:var(--purple)"></span>
+            <input class="task-add-input" id="ideaAddInput" type="text" placeholder="Новая идея..." enterkeyhint="done" />
+            <button type="button" class="attach-btn" id="ideaAttachBtn" aria-label="Прикрепить фото">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            </button>
+            <button type="button" class="add-send-btn" id="ideaSendBtn">+</button>
+          </div>
+        </div>
+
+        <!-- Bugs Card -->
+        <div class="card">
+          <div class="card-eyebrow">
+            <span class="eyebrow-title bugs">Баги</span>
+            <span class="task-counter" id="bugsCount">0/0</span>
+          </div>
+          <ul class="task-ul" id="bugsList"></ul>
+          <div class="draft-thumbs hidden" id="bugDraftThumbs"></div>
+          <div class="task-add-row">
+            <span class="task-bullet" style="background:var(--red)"></span>
+            <input class="task-add-input" id="bugAddInput" type="text" placeholder="Записать баг..." enterkeyhint="done" />
+            <button type="button" class="attach-btn" id="bugAttachBtn" aria-label="Прикрепить фото">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            </button>
+            <button type="button" class="add-send-btn" id="bugSendBtn">+</button>
+          </div>
+        </div>
+
+        <!-- Private Comments -->
+        <div class="card">
+          <div class="card-eyebrow">
+            <span>Комментарии</span>
+            <span class="tag-mono">Личные</span>
+          </div>
+          <textarea class="clean-area" id="detailComments" rows="3" placeholder="Личные заметки, мысли, пометки..."></textarea>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 2: PERSONAL VAULT (NOTES) ==================== -->
+      <section class="view-pane hidden" id="viewVault">
+        <div class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7" /><line x1="20" y1="20" x2="16.2" y2="16.2" />
+          </svg>
+          <input class="search-input" id="vaultSearchInput" type="search" placeholder="Поиск по заметкам и ссылкам..." autocomplete="off" />
+        </div>
+
+        <div class="vault-cats-bar" id="vaultCatsBar"></div>
+
+        <!-- Quick Note Composer (Title + Link + Description + Photo/Video) -->
+        <div class="card vault-composer">
+          <input class="vault-in" id="vaultNewTitle" type="text" placeholder="Заголовок (необязательно)" />
+          <input class="vault-in mono" id="vaultNewUrl" type="url" placeholder="Ссылка https://... (необязательно)" inputmode="url" />
+          <textarea class="clean-area" id="vaultNewBody" rows="2" placeholder="Описание, мысль, промпт... (можно оставить пустым)"></textarea>
+          <div class="draft-thumbs hidden" id="vaultDraftThumbs"></div>
+          <div class="vault-composer-foot">
+            <div class="vault-composer-cats" id="vaultComposerCats"></div>
+            <div class="vault-composer-acts">
+              <button type="button" class="action-chip" id="vaultDraftMediaBtn">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                <span>Фото / Видео</span>
+              </button>
+              <button type="button" class="btn-primary sm" id="vaultAddBtn">Сохранить</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="vault-grid" id="vaultGrid"></div>
+
+        <div class="signature-row">
+          <div class="scramble-sign" id="scrambleSignVault" role="button" tabindex="0"></div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 3: SYNC & CONNECTION ==================== -->
+      <section class="view-pane hidden" id="viewSync">
+        <div class="card sync-hero-card">
+          <div class="sync-hero-head">
+            <span class="sync-dot lg" id="syncCardDot"></span>
+            <div>
+              <div class="sync-hero-title" id="syncCardTitle">Не подключено</div>
+              <div class="sync-hero-sub" id="syncCardSub">Вставь код 0N1SYNC:... из 0N1 Hub на ПК</div>
+            </div>
+          </div>
+          <div class="sync-hero-stats" id="syncHeroStats"></div>
+          <div class="sync-hero-btns">
+            <button type="button" class="btn-primary" id="syncManualBtn">Синхронизировать сейчас</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-eyebrow">
+            <span>Код подключения из 0N1 Hub</span>
+            <span class="tag-mono">1 строка</span>
+          </div>
+          <p class="sync-hint">
+            В десктопном 0N1 Hub открой <strong>Sync</strong> в правом верхнем углу → скопируй код <code>0N1SYNC:...</code> и вставь сюда. Все данные хранятся в твоём приватном GitHub-репозитории и не пропадут даже при переустановке приложения.
+          </p>
+          <input class="vault-in mono" id="syncCodeInput" type="password" placeholder="0N1SYNC:..." autocomplete="off" spellcheck="false" />
+          <div class="sync-err hidden" id="syncErrBox"></div>
+          <div class="sync-form-btns">
+            <button type="button" class="action-chip danger hidden" id="syncDisconnectBtn">Отключить</button>
+            <button type="button" class="btn-primary sm" id="syncConnectBtn">Подключить</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-eyebrow">
+            <span>Поделиться с iPhone 16</span>
+            <span class="tag-mono">iOS Команды</span>
+          </div>
+          <p class="sync-hint">
+            Чтобы кидать ссылки и видосы из Safari, YouTube, TikTok или Telegram прямо в Личные заметки, добавь Команду iOS, которая открывает этот адрес:
+          </p>
+          <code class="share-url-box" id="shareSchemeBox">—</code>
+          <button type="button" class="action-chip" id="copyShareUrlBtn" style="align-self:flex-start">Копировать шаблон</button>
+        </div>
+
+        <div class="signature-row">
+          <div class="scramble-sign" id="scrambleSignSync" role="button" tabindex="0"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Tab Navigation (iPhone 16 thumb zone) -->
+    <nav class="bottom-nav" id="bottomNav">
+      <button type="button" class="bnav-btn active" data-view="projects">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>Проекты</span>
+      </button>
+      <button type="button" class="bnav-btn" data-view="vault">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <span>Заметки</span>
+      </button>
+      <button type="button" class="bnav-btn" data-view="sync">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        <span>Sync</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Hidden File Inputs (iPhone Photo Library / Camera / Video) -->
+  <input type="file" id="taskPhotoPicker" accept="image/*" multiple class="hidden" />
+  <input type="file" id="vaultMediaPicker" accept="image/*,video/*" multiple class="hidden" />
+
+  <!-- Add Project Sheet Modal -->
+  <div class="modal-backdrop hidden" id="addProjModal">
+    <div class="modal-box">
+      <div class="modal-title">Новый проект</div>
+      <div class="modal-field">
+        <label>Название</label>
+        <input class="vault-in" id="newProjName" type="text" placeholder="Например, ClipX" />
+      </div>
+      <div class="modal-field">
+        <label>Категория</label>
+        <div class="seg-2" id="newProjCatSwitch">
+          <button type="button" class="seg-2-btn active" data-cat="programs">Программы</button>
+          <button type="button" class="seg-2-btn" data-cat="extensions">Расширения</button>
+        </div>
+      </div>
+      <div class="modal-field">
+        <label>Версия (необязательно)</label>
+        <input class="vault-in mono" id="newProjVer" type="text" placeholder="0.1.0" />
+      </div>
+      <div class="modal-btns">
+        <button type="button" class="action-chip" id="cancelAddProj">Отмена</button>
+        <button type="button" class="btn-primary sm" id="confirmAddProj">Создать</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Media Lightbox (Photo + Video Player) -->
+  <div class="modal-backdrop hidden" id="lightboxModal">
+    <div class="lightbox-wrap">
+      <button type="button" class="lightbox-close" id="closeLightboxBtn" aria-label="Закрыть">×</button>
+      <img class="lightbox-img hidden" id="lightboxImg" alt="Фото" />
+      <video class="lightbox-video hidden" id="lightboxVideo" controls playsinline></video>
+    </div>
+  </div>
+
+  <!-- Toast Bar -->
+  <div class="toast-bar hidden" id="toastBar"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
