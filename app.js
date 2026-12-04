@@ -1912,6 +1912,38 @@
     });
   }
 
+  const installScBtn = $('installShortcutBtn');
+  if (installScBtn) {
+    installScBtn.addEventListener('click', async () => {
+      try {
+        installScBtn.disabled = true;
+        const resp = await fetch('0N1-Hub.shortcut', { cache: 'no-store' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const buf = await resp.arrayBuffer();
+        const file = new File([buf], '0N1 Hub.shortcut', { type: 'application/octet-stream' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: '0N1 Hub' });
+        } else {
+          const url = URL.createObjectURL(file);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = '0N1 Hub.shortcut';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          showToast('Файл скачан — открой его в «Файлах»');
+        }
+      } catch (err) {
+        if (err && err.name !== 'AbortError') {
+          showToast('Не удалось скачать команду: ' + (err.message || err));
+        }
+      } finally {
+        installScBtn.disabled = false;
+      }
+    });
+  }
+
   $('closeLightboxBtn').addEventListener('click', closeLightbox);
   $('lightboxModal').addEventListener('click', e => { if (e.target === $('lightboxModal')) closeLightbox(); });
 
