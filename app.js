@@ -957,6 +957,11 @@
     if (titles[v]) $('topbarTitleText').textContent = titles[v];
 
     const navView = v === 'detail' ? 'projects' : v;
+    const navEl = $('bottomNav');
+    if (navEl) {
+      const idxMap = { projects: '0', vault: '1', sync: '2' };
+      navEl.dataset.activeIdx = idxMap[navView] || '0';
+    }
     document.querySelectorAll('#bottomNav .bnav-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.view === navView);
     });
@@ -1517,6 +1522,11 @@
     cardDot.className = 'sync-dot lg ' + dotCls;
     cardTitle.textContent = title;
     cardSub.textContent = sub;
+
+    const bnavDot = $('bnavSyncDot');
+    if (bnavDot) {
+      bnavDot.className = dotCls ? ('bnav-dot ' + dotCls) : 'bnav-dot hidden';
+    }
 
     const pCnt = (state.hubData.projects || []).length;
     const nCnt = (state.vaultData.notes || []).length;
