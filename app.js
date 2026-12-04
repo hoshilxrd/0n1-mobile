@@ -1539,8 +1539,11 @@
       errBox.classList.add('hidden');
     }
 
-    const baseUrl = location.origin + location.pathname;
-    $('shareSchemeBox').textContent = `${baseUrl}?share_url=`;
+    const schemeBox = $('shareSchemeBox');
+    if (schemeBox) {
+      const baseUrl = location.origin + location.pathname;
+      schemeBox.textContent = `${baseUrl}?share_url=`;
+    }
   }
 
   function renderActiveView() {
@@ -1897,10 +1900,17 @@
     showToast('Устройство отключено');
   });
 
-  $('copyShareUrlBtn').addEventListener('click', () => {
-    navigator.clipboard?.writeText($('shareSchemeBox').textContent || '');
-    showToast('Шаблон скопирован');
-  });
+  const copyTokBtn = $('copyShortcutTokenBtn');
+  if (copyTokBtn) {
+    copyTokBtn.addEventListener('click', () => {
+      if (!state.syncConfig || !state.syncConfig.token) {
+        showToast('Сначала подключи Sync выше');
+        return;
+      }
+      navigator.clipboard?.writeText(state.syncConfig.token);
+      showToast('Токен скопирован — вставь при установке команды');
+    });
+  }
 
   $('closeLightboxBtn').addEventListener('click', closeLightbox);
   $('lightboxModal').addEventListener('click', e => { if (e.target === $('lightboxModal')) closeLightbox(); });
