@@ -100,6 +100,7 @@
     pendingVaultMediaTarget: '__draft__',
 
     syncConfig: null, // { repo, token }
+    vaultPassphrase: '',
     syncing: false,
     lastSyncAt: '',
     lastSyncError: '',
@@ -310,6 +311,124 @@
   function base64ToUtf8(b64) {
     return new TextDecoder().decode(base64ToBytes(b64));
   }
+
+  // =========================================================
+  // 4B. E2E Vault Encryption (AES-256-GCM + PBKDF2-SHA256)
+  // Byte-compatible with desktop .NET VaultCrypto.cs
+  // =========================================================
+  const VaultCrypto = (() => {
+    const DEFAULT_ITER = 150000;
+    const SALT_LEN = 16;
+    const IV_LEN = 12;
+    const TAG_LEN = 16;
+    const keyCache = new Map();
+
+    function hex(bytes) {
+      let s = '';
+      for (let i = 0; i < bytes.length; i++) s += bytes[i].toString(16).padStart(2, '0');
+      return s;
+    }
+
+    async function deriveKey(passphrase, saltBytes, iter) {
+      const passBytes = new TextEncoder().encode(passphrase);
+      const passDigest = new Uint8Array(await crypto.subtle.digest('SHA-256', passBytes));
+      const ck = `${hex(passDigest)}:${hex(saltBytes)}:${iter}`;
+      if (keyCache.has(ck)) return keyCache.get(ck);
+      const baseKey = await crypto.subtle.importKey('raw', passBytes, 'PBKDF2', false, ['deriveKey']);
+      const aesKey = await crypto.subtle.deriveKey(
+        { name: 'PBKDF2', salt: saltBytes, iterations: iter, hash: 'SHA-256' },
+        baseKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+      if (keyCache.size > 64) keyCache.clear();
+      keyCache.set(ck, aesKey);
+      return aesKey;
+    }
+
+    function isEncryptedJson(text) {
+      if (!text) return false;
+      try {
+        const obj = JSON.parse(text);
+        return !!(obj && obj.encrypted === true && String(obj.alg || '').toUpperCase() === 'AES-256-GCM' && typeof obj.ct === 'string');
+      } catch {
+        return false;
+      }
+    }
+
+    function isEncryptedMedia(bytes) {
+      return !!(bytes && bytes.length >= 5 + SALT_LEN + IV_LEN + TAG_LEN &&
+        bytes[0] === 0x30 && bytes[1] === 0x4E && bytes[2] === 0x31 && bytes[3] === 0x45 && bytes[4] === 1);
+    }
+
+    async function encryptJson(plainText, passphrase) {
+      const salt = crypto.getRandomValues(new Uint8Array(SALT_LEN));
+      const iv = crypto.getRandomValues(new Uint8Array(IV_LEN));
+      const key = await deriveKey(passphrase, salt, DEFAULT_ITER);
+      const plainBytes = new TextEncoder().encode(plainText);
+      const ctBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plainBytes);
+      return JSON.stringify({
+        encrypted: true,
+        v: 1,
+        alg: 'AES-256-GCM',
+        kdf: 'PBKDF2-SHA256',
+        iter: DEFAULT_ITER,
+        salt: bytesToBase64(salt),
+        iv: bytesToBase64(iv),
+        ct: bytesToBase64(new Uint8Array(ctBuf))
+      });
+    }
+
+    async function decryptJson(envelopeText, passphrase) {
+      if (!passphrase) throw new Error('PASS_REQUIRED');
+      const env = JSON.parse(envelopeText);
+      const salt = base64ToBytes(env.salt || '');
+      const iv = base64ToBytes(env.iv || '');
+      const ct = base64ToBytes(env.ct || '');
+      const iter = Number(env.iter) > 0 ? Number(env.iter) : DEFAULT_ITER;
+      const key = await deriveKey(passphrase, salt, iter);
+      const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+      return new TextDecoder().decode(plainBuf);
+    }
+
+    async function encryptMedia(rawBytes, passphrase) {
+      const salt = crypto.getRandomValues(new Uint8Array(SALT_LEN));
+      const iv = crypto.getRandomValues(new Uint8Array(IV_LEN));
+      const key = await deriveKey(passphrase, salt, DEFAULT_ITER);
+      const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, rawBytes));
+      const out = new Uint8Array(5 + SALT_LEN + IV_LEN + ct.length);
+      out[0] = 0x30; out[1] = 0x4E; out[2] = 0x31; out[3] = 0x45; out[4] = 1;
+      out.set(salt, 5);
+      out.set(iv, 5 + SALT_LEN);
+      out.set(ct, 5 + SALT_LEN + IV_LEN);
+      return out;
+    }
+
+    async function decryptMedia(encBytes, passphrase) {
+      if (!isEncryptedMedia(encBytes)) return encBytes;
+      if (!passphrase) throw new Error('PASS_REQUIRED');
+      const salt = encBytes.subarray(5, 5 + SALT_LEN);
+      const iv = encBytes.subarray(5 + SALT_LEN, 5 + SALT_LEN + IV_LEN);
+      const ct = encBytes.subarray(5 + SALT_LEN + IV_LEN);
+      const key = await deriveKey(passphrase, salt, DEFAULT_ITER);
+      const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+      return new Uint8Array(plainBuf);
+    }
+
+    function mimeFromPath(p) {
+      const l = String(p || '').toLowerCase();
+      if (l.endsWith('.mp4') || l.endsWith('.m4v')) return 'video/mp4';
+      if (l.endsWith('.mov')) return 'video/quicktime';
+      if (l.endsWith('.webm')) return 'video/webm';
+      if (l.endsWith('.png')) return 'image/png';
+      if (l.endsWith('.gif')) return 'image/gif';
+      if (l.endsWith('.webp')) return 'image/webp';
+      return 'image/jpeg';
+    }
+
+    return { isEncryptedJson, isEncryptedMedia, encryptJson, decryptJson, encryptMedia, decryptMedia, mimeFromPath };
+  })();
 
   // =========================================================
   // 5. GitHub Contents API + Media Cache + 2-Way Merge Engine
@@ -599,8 +718,11 @@
             const ext = (raw.mediaExt || '.jpg').toLowerCase();
             const rel = `vault-${Date.now()}-${uid().slice(0, 5)}${ext.startsWith('.') ? ext : '.' + ext}`;
             const remotePath = `media/vault/${rel}`;
-            await ghPutBytes(repo, token, remotePath, bytes, null, `Inbox media ${rel}`);
-            await DB.set('media', remotePath, new Blob([bytes]));
+            const uploadBytes = state.vaultPassphrase
+              ? await VaultCrypto.encryptMedia(bytes, state.vaultPassphrase)
+              : bytes;
+            await ghPutBytes(repo, token, remotePath, uploadBytes, null, `Inbox media ${rel}`);
+            await DB.set('media', remotePath, new Blob([bytes], { type: VaultCrypto.mimeFromPath(rel) }));
             note.images.push(rel);
           }
         }
@@ -685,15 +807,57 @@
 
     try {
       const { repo, token } = state.syncConfig;
+      const pass = (state.vaultPassphrase || '').trim();
 
-      // 1. Flush any queued offline photos/videos first
+      // 1. Pull remote hub-data.json and private-vault.json FIRST so we know whether vault is unlocked
+      const [remHubRes, remVaultRes] = await Promise.all([
+        ghGetText(repo, token, 'sync/hub-data.json'),
+        ghGetText(repo, token, 'sync/private-vault.json')
+      ]);
+
+      const remoteHub = remHubRes.text ? JSON.parse(remHubRes.text) : null;
+
+      // Decrypt remote private-vault.json if encrypted (NEVER overwrite remote vault when locked/wrong phrase!)
+      let remoteVault = null;
+      const remoteVaultWasEncrypted = VaultCrypto.isEncryptedJson(remVaultRes.text);
+      let vaultUnlocked = true;
+      let vaultLockError = '';
+
+      if (remVaultRes.text) {
+        if (remoteVaultWasEncrypted) {
+          if (!pass) {
+            vaultUnlocked = false;
+            vaultLockError = 'Личные заметки зашифрованы — введи кодовую фразу на вкладке Sync';
+          } else {
+            try {
+              const plain = await VaultCrypto.decryptJson(remVaultRes.text, pass);
+              remoteVault = JSON.parse(plain);
+            } catch {
+              vaultUnlocked = false;
+              vaultLockError = 'Неверная кодовая фраза — Личные заметки не расшифрованы';
+            }
+          }
+        } else {
+          remoteVault = JSON.parse(remVaultRes.text);
+        }
+      }
+
+      // 2. Flush queued offline photos/videos (encrypt media/vault/* when passphrase is set)
       if (state.pendingUploads.length > 0) {
         const remaining = [];
         for (const item of state.pendingUploads) {
+          const isVaultMedia = String(item.remotePath || '').startsWith('media/vault/');
+          if (isVaultMedia && !vaultUnlocked) {
+            remaining.push(item);
+            continue;
+          }
           const blob = await DB.get('media', item.remotePath);
           if (!blob) continue;
           try {
-            const buf = new Uint8Array(await blob.arrayBuffer());
+            let buf = new Uint8Array(await blob.arrayBuffer());
+            if (isVaultMedia && pass) {
+              buf = await VaultCrypto.encryptMedia(buf, pass);
+            }
             await ghPutBytes(repo, token, item.remotePath, buf, null, `Upload from iPhone: ${item.remotePath}`);
           } catch {
             remaining.push(item);
@@ -702,20 +866,15 @@
         state.pendingUploads = remaining;
       }
 
-      // 2. Pull remote JSONs + drain Apple Shortcuts inbox
-      const [remHubRes, remVaultRes, inboxRes] = await Promise.all([
-        ghGetText(repo, token, 'sync/hub-data.json'),
-        ghGetText(repo, token, 'sync/private-vault.json'),
-        drainRemoteInbox(repo, token)
-      ]);
-
-      const remoteHub = remHubRes.text ? JSON.parse(remHubRes.text) : null;
-      const remoteVault = remVaultRes.text ? JSON.parse(remVaultRes.text) : null;
+      // 3. Drain Apple Shortcuts inbox ONLY when vault is unlocked
+      const inboxRes = vaultUnlocked
+        ? await drainRemoteInbox(repo, token)
+        : { outNotes: [], toDelete: [] };
 
       const mergedHub = mergeHubData(state.hubData, remoteHub);
-      const mergedVault = mergeVaultData(state.vaultData, remoteVault);
+      const mergedVault = vaultUnlocked ? mergeVaultData(state.vaultData, remoteVault) : state.vaultData;
 
-      if (inboxRes.outNotes.length > 0) {
+      if (vaultUnlocked && inboxRes.outNotes.length > 0) {
         for (const n of inboxRes.outNotes) {
           mergedVault.notes.unshift(n);
           if (n.category && !mergedVault.categories.some(c => c.toLowerCase() === n.category.toLowerCase())) {
@@ -728,35 +887,49 @@
       const normVault = d => JSON.stringify({ ...d, updatedAt: '' });
 
       const pushHub = state.dirtyHub || !remoteHub || normHub(remoteHub) !== normHub(mergedHub);
-      const pushVault = state.dirtyVault || !remoteVault || inboxRes.outNotes.length > 0 || normVault(remoteVault) !== normVault(mergedVault);
+      const vaultModeChanged = (!!pass && !remoteVaultWasEncrypted) || (!pass && remoteVaultWasEncrypted);
+      const pushVault = vaultUnlocked && (
+        state.dirtyVault || !remoteVault || vaultModeChanged || inboxRes.outNotes.length > 0 || normVault(remoteVault) !== normVault(mergedVault)
+      );
 
       if (pushHub) {
         const bytes = new TextEncoder().encode(JSON.stringify(mergedHub, null, 2));
         await ghPutBytes(repo, token, 'sync/hub-data.json', bytes, remHubRes.sha, 'Sync hub-data from iPhone');
       }
       if (pushVault) {
-        const bytes = new TextEncoder().encode(JSON.stringify(mergedVault, null, 2));
-        await ghPutBytes(repo, token, 'sync/private-vault.json', bytes, remVaultRes.sha, 'Sync private-vault from iPhone');
+        const plainStr = JSON.stringify(mergedVault, null, 2);
+        const wireStr = pass ? await VaultCrypto.encryptJson(plainStr, pass) : plainStr;
+        const bytes = new TextEncoder().encode(wireStr);
+        await ghPutBytes(repo, token, 'sync/private-vault.json', bytes, remVaultRes.sha, pass ? 'Sync encrypted private-vault from iPhone' : 'Sync private-vault from iPhone');
       }
 
-      for (const del of inboxRes.toDelete) {
-        await ghDeleteFile(repo, token, del.path, del.sha, 'Processed inbox item').catch(() => {});
+      if (vaultUnlocked) {
+        for (const del of inboxRes.toDelete) {
+          await ghDeleteFile(repo, token, del.path, del.sha, 'Processed inbox item').catch(() => {});
+        }
       }
 
       state.hubData = mergedHub;
-      state.vaultData = mergedVault;
       state.dirtyHub = false;
-      state.dirtyVault = false;
+      if (vaultUnlocked) {
+        state.vaultData = mergedVault;
+        state.dirtyVault = false;
+        state.lastSyncError = '';
+      } else {
+        state.lastSyncError = vaultLockError;
+      }
       state.lastSyncAt = new Date().toISOString();
-      state.lastSyncSummary = inboxRes.outNotes.length > 0
-        ? `Синхронизировано · +${inboxRes.outNotes.length} из Поделиться`
-        : 'Всё актуально';
+      state.lastSyncSummary = !vaultUnlocked
+        ? vaultLockError
+        : (inboxRes.outNotes.length > 0
+          ? `Синхронизировано · +${inboxRes.outNotes.length} из Поделиться`
+          : (pass ? 'E2E AES-256 · Всё актуально' : 'Всё актуально'));
 
       await saveLocalCache();
       // Refresh HEAD ETag/SHA so next 5s poll returns 304 Not Modified cleanly
       checkRemoteHeadChanged().catch(() => {});
       renderActiveView();
-      if (manual) showToast('Синхронизировано');
+      if (manual) showToast(vaultUnlocked ? 'Синхронизировано' : vaultLockError);
     } catch (err) {
       state.lastSyncError = err && err.message ? err.message : 'Ошибка синхронизации';
       if (manual) showToast(state.lastSyncError);
@@ -766,13 +939,28 @@
     }
   }
 
-  // Lazy media loader (IndexedDB cache -> GitHub private raw fetch -> ObjectURL)
+  // Lazy media loader (IndexedDB cache -> GitHub private raw fetch -> AES-256 decrypt if vault -> ObjectURL)
   async function loadMediaObjectUrl(remotePath) {
     if (state.blobUrls.has(remotePath)) return state.blobUrls.get(remotePath);
     let blob = await DB.get('media', remotePath);
     if (!blob && state.syncConfig && navigator.onLine) {
-      blob = await ghGetRawBlob(state.syncConfig.repo, state.syncConfig.token, remotePath);
-      if (blob) await DB.set('media', remotePath, blob);
+      let rawBlob = await ghGetRawBlob(state.syncConfig.repo, state.syncConfig.token, remotePath);
+      if (rawBlob) {
+        if (String(remotePath).startsWith('media/vault/')) {
+          const rawBytes = new Uint8Array(await rawBlob.arrayBuffer());
+          if (VaultCrypto.isEncryptedMedia(rawBytes)) {
+            if (!state.vaultPassphrase) return null;
+            try {
+              const decBytes = await VaultCrypto.decryptMedia(rawBytes, state.vaultPassphrase);
+              rawBlob = new Blob([decBytes], { type: VaultCrypto.mimeFromPath(remotePath) });
+            } catch {
+              return null;
+            }
+          }
+        }
+        blob = rawBlob;
+        await DB.set('media', remotePath, blob);
+      }
     }
     if (!blob) return null;
     const url = URL.createObjectURL(blob);
@@ -1539,6 +1727,22 @@
       errBox.classList.add('hidden');
     }
 
+    const passBadge = $('vaultPassBadge');
+    if (passBadge) {
+      const hasP = !!(state.vaultPassphrase && state.vaultPassphrase.trim());
+      passBadge.textContent = hasP ? 'AES-256 вкл' : 'выкл';
+      passBadge.style.color = hasP ? 'var(--green)' : '';
+      passBadge.style.background = hasP ? 'var(--green-soft)' : '';
+    }
+    const passIn = $('vaultPassInput');
+    if (passIn) {
+      passIn.placeholder = state.vaultPassphrase ? 'Фраза сохранена (введи новую, чтобы поменять)' : 'Кодовая фраза...';
+    }
+    const clrPassBtn = $('clearVaultPassBtn');
+    if (clrPassBtn) {
+      clrPassBtn.classList.toggle('hidden', !state.vaultPassphrase);
+    }
+
     const schemeBox = $('shareSchemeBox');
     if (schemeBox) {
       const baseUrl = location.origin + location.pathname;
@@ -1894,11 +2098,46 @@
   $('syncDisconnectBtn').addEventListener('click', async () => {
     if (!confirm('Отключить это устройство? Все заметки в GitHub останутся в сохранности.')) return;
     state.syncConfig = null;
+    state.vaultPassphrase = '';
     await DB.del('kv', 'syncConfig');
-    try { localStorage.removeItem('0n1_sync_cfg'); } catch { }
+    await DB.del('kv', 'vaultPassphrase');
+    try { localStorage.removeItem('0n1_sync_cfg'); localStorage.removeItem('0n1_vault_pass'); } catch { }
     updateSyncIndicators();
     showToast('Устройство отключено');
   });
+
+  const savePassBtn = $('saveVaultPassBtn');
+  if (savePassBtn) {
+    savePassBtn.addEventListener('click', async () => {
+      const val = ($('vaultPassInput')?.value || '').trim();
+      if (!val) {
+        showToast('Введи кодовую фразу');
+        return;
+      }
+      state.vaultPassphrase = val;
+      state.lastSyncError = '';
+      if ($('vaultPassInput')) $('vaultPassInput').value = '';
+      await DB.set('kv', 'vaultPassphrase', val);
+      try { localStorage.setItem('0n1_vault_pass', val); } catch { }
+      updateSyncIndicators();
+      showToast('Фраза сохранена — синхронизирую...');
+      if (state.syncConfig && navigator.onLine) {
+        await syncNow(true);
+      }
+    });
+  }
+
+  const clearPassBtn = $('clearVaultPassBtn');
+  if (clearPassBtn) {
+    clearPassBtn.addEventListener('click', async () => {
+      if (!confirm('Сбросить сохранённую кодовую фразу на этом iPhone?')) return;
+      state.vaultPassphrase = '';
+      await DB.del('kv', 'vaultPassphrase');
+      try { localStorage.removeItem('0n1_vault_pass'); } catch { }
+      updateSyncIndicators();
+      showToast('Кодовая фраза очищена');
+    });
+  }
 
   const copyTokBtn = $('copyShortcutTokenBtn');
   if (copyTokBtn) {
@@ -2000,14 +2239,24 @@
 
     // Restore offline state from IndexedDB
     try {
-      const [cfg, hub, vault, dirty, pend, lastAt] = await Promise.all([
+      const [cfg, pass, hub, vault, dirty, pend, lastAt] = await Promise.all([
         DB.get('kv', 'syncConfig'),
+        DB.get('kv', 'vaultPassphrase'),
         DB.get('kv', 'hubData'),
         DB.get('kv', 'vaultData'),
         DB.get('kv', 'dirty'),
         DB.get('kv', 'pendingUploads'),
         DB.get('kv', 'lastSyncAt')
       ]);
+
+      if (pass && typeof pass === 'string') {
+        state.vaultPassphrase = pass;
+      } else {
+        try {
+          const lsp = localStorage.getItem('0n1_vault_pass');
+          if (lsp) state.vaultPassphrase = lsp;
+        } catch { }
+      }
 
       if (cfg && cfg.repo && cfg.token) {
         state.syncConfig = cfg;
