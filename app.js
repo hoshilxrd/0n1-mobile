@@ -525,6 +525,18 @@
     return out.length > max ? out.slice(out.length - max) : out;
   }
 
+  function maxIso(a, b) {
+    return cmpIso(a, b) >= 0 ? (a || '') : (b || '');
+  }
+
+  function statusProgressRank(st) {
+    const s = String(st || '').toLowerCase();
+    if (s === 'done') return 3;
+    if (s === 'failed') return 2;
+    if (s === 'running') return 1;
+    return 0;
+  }
+
   function mergeTaskLists(localList, remoteList, delSet) {
     const loc = localList || [];
     const rem = remoteList || [];
@@ -538,7 +550,9 @@
       seen.add(k);
       const rt = remMap.get(k);
       if (rt) {
-        const win = cmpIso(rt.updatedAt, lt.updatedAt) > 0 ? rt : lt;
+        const cmp = cmpIso(rt.updatedAt, lt.updatedAt);
+        const remNewer = cmp > 0 || (cmp === 0 && statusProgressRank(rt.status) > statusProgressRank(lt.status));
+        const win = remNewer ? rt : lt;
         const lose = win === rt ? lt : rt;
         const imgs = [...new Set([...(win.images || []), ...(lose.images || [])].filter(Boolean))];
         out.push({
@@ -574,7 +588,9 @@
     const merged = [];
 
     const mergeOneProj = (lp, rp) => {
-      const remNewer = cmpIso(rp.updatedAt, lp.updatedAt) > 0;
+      const locEff = maxIso(lp.updatedAt, lp.lastDevAt);
+      const remEff = maxIso(rp.updatedAt, rp.lastDevAt);
+      const remNewer = cmpIso(remEff, locEff) > 0;
       const pri = remNewer ? rp : lp;
       const sec = remNewer ? lp : rp;
       const histSeen = new Set();
@@ -590,6 +606,7 @@
         folderName: rp.folderName || lp.folderName || '',
         createdAt: rp.createdAt || lp.createdAt || todayIso(),
         lastDevAt: cmpIso(rp.lastDevAt, lp.lastDevAt) > 0 ? rp.lastDevAt : lp.lastDevAt,
+        updatedAt: maxIso(locEff, remEff),
         hasScramble: !!(lp.hasScramble || rp.hasScramble),
         versionHistory: hist,
         ideas: mergeTaskLists(lp.ideas, rp.ideas, delTaskSet),
