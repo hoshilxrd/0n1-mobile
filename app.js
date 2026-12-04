@@ -108,6 +108,9 @@
     dirtyVault: false,
     pendingUploads: [], // [{ remotePath }]
     syncTimer: null,
+    livePollTimer: null,
+    lastHeadEtag: null,
+    lastHeadSha: null,
     blobUrls: new Map()
   };
 
@@ -166,15 +169,15 @@
   async function runBootAnimation() {
     const overlay = $('bootOverlay');
     if (!overlay) return;
-    await scrambleLine($('bootHead'), '0N1_HUB // MOBILE', 170, 20);
-    await scrambleLine($('bootUser'), '0N1', 140, 15);
-    await scrambleLine($('bootPass'), '••••••••', 170, 15);
+    await scrambleLine($('bootHead'), '0N1_HUB // MOBILE', 110, 10);
+    await scrambleLine($('bootUser'), '0N1', 85, 8);
+    await scrambleLine($('bootPass'), '••••••••', 105, 8);
     $('bootAccess')?.classList.add('granted');
-    await scrambleLine($('bootAccess'), 'GRANTED', 190, 15);
+    await scrambleLine($('bootAccess'), 'GRANTED', 115, 8);
     setTimeout(() => {
       overlay.classList.add('done');
-      setTimeout(() => overlay.remove(), 250);
-    }, 140);
+      setTimeout(() => overlay.remove(), 170);
+    }, 85);
   }
 
   function initScrambleSignature(el) {
@@ -616,13 +619,51 @@
     await DB.set('kv', 'lastSyncAt', state.lastSyncAt);
   }
 
-  function scheduleSync(delayMs = 2400) {
+  function scheduleSync(delayMs = 1000) {
     updateSyncIndicators();
     if (!state.syncConfig) return;
     clearTimeout(state.syncTimer);
     state.syncTimer = setTimeout(() => {
       if (navigator.onLine) syncNow(false);
     }, delayMs);
+  }
+
+  async function checkRemoteHeadChanged() {
+    if (!state.syncConfig || !navigator.onLine || state.syncing) return false;
+    try {
+      const headers = {
+        Authorization: `Bearer ${state.syncConfig.token}`,
+        Accept: 'application/vnd.github+json'
+      };
+      if (state.lastHeadEtag) headers['If-None-Match'] = state.lastHeadEtag;
+      const resp = await fetch(`https://api.github.com/repos/${state.syncConfig.repo}/commits?per_page=1`, {
+        headers,
+        cache: 'no-store'
+      });
+      if (resp.status === 304) return false; // 0 rate-limit cost!
+      if (!resp.ok) return false;
+      const etag = resp.headers.get('ETag');
+      if (etag) state.lastHeadEtag = etag;
+      const arr = await resp.json();
+      if (Array.isArray(arr) && arr.length > 0 && arr[0].sha) {
+        if (arr[0].sha === state.lastHeadSha) return false;
+        state.lastHeadSha = arr[0].sha;
+        return true;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function startLiveSyncLoop() {
+    clearInterval(state.livePollTimer);
+    state.livePollTimer = setInterval(async () => {
+      if (document.visibilityState !== 'visible' || !state.syncConfig || !navigator.onLine || state.syncing) return;
+      if (await checkRemoteHeadChanged()) {
+        syncNow(false);
+      }
+    }, 5000);
   }
 
   async function syncNow(manual = false) {
@@ -712,7 +753,9 @@
         : 'Всё актуально';
 
       await saveLocalCache();
-      renderAll();
+      // Refresh HEAD ETag/SHA so next 5s poll returns 304 Not Modified cleanly
+      checkRemoteHeadChanged().catch(() => {});
+      renderActiveView();
       if (manual) showToast('Синхронизировано');
     } catch (err) {
       state.lastSyncError = err && err.message ? err.message : 'Ошибка синхронизации';
@@ -1035,8 +1078,8 @@
         state.selectedId = p.id;
         state.historyOpen = false;
         state.draftTaskImages = { ideas: [], bugs: [] };
-        renderDetail();
         setView('detail');
+        renderDetail();
       });
       container.appendChild(row);
     }
@@ -1155,13 +1198,15 @@
     if (!p) { setView('projects'); return; }
 
     $('detailName').textContent = p.name || '—';
-    $('detailVersion').value = p.version || '';
+    if (document.activeElement !== $('detailVersion')) $('detailVersion').value = p.version || '';
     $('detailCreated').textContent = formatDateRu(p.createdAt);
     $('detailLastDev').textContent = formatDateRu(p.lastDevAt);
-    $('detailChanges').value = p.lastChanges || '';
-    autoSizeTextarea($('detailChanges'));
-    $('detailComments').value = p.privateComments || '';
-    autoSizeTextarea($('detailComments'));
+    if (document.activeElement !== $('detailChanges')) $('detailChanges').value = p.lastChanges || '';
+    if (document.activeElement !== $('detailComments')) $('detailComments').value = p.privateComments || '';
+    requestAnimationFrame(() => {
+      autoSizeTextarea($('detailChanges'));
+      autoSizeTextarea($('detailComments'));
+    });
 
     document.querySelectorAll('#stagePicker .stage-chip').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.stage === p.stage);
@@ -1220,7 +1265,7 @@
       : (state.vaultData.categories = [...DEFAULT_CATS]);
     const notes = state.vaultData.notes || (state.vaultData.notes = []);
 
-    // Filter bar
+    // Filter bar + "+ Раздел" input
     const bar = $('vaultCatsBar');
     bar.innerHTML = '';
     for (const c of ['Все', ...cats]) {
@@ -1228,9 +1273,33 @@
       btn.type = 'button';
       btn.className = 'vault-cat-chip' + (state.vaultActiveCat === c ? ' active' : '');
       btn.textContent = c;
-      btn.addEventListener('click', () => { state.vaultActiveCat = c; renderVault(); });
+      btn.addEventListener('click', () => {
+        state.vaultActiveCat = c;
+        if (c !== 'Все') state.vaultComposerCat = c;
+        renderVault();
+      });
       bar.appendChild(btn);
     }
+    const addCatIn = document.createElement('input');
+    addCatIn.type = 'text';
+    addCatIn.className = 'vault-cat-add';
+    addCatIn.placeholder = '+ Раздел';
+    addCatIn.enterKeyHint = 'done';
+    addCatIn.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const v = addCatIn.value.trim();
+        if (v && !cats.some(c => c.toLowerCase() === v.toLowerCase())) {
+          cats.push(v);
+          state.vaultActiveCat = v;
+          state.vaultComposerCat = v;
+          markVaultDirty();
+          renderVault();
+          showToast(`Раздел «${v}» добавлен`);
+        }
+      }
+    });
+    bar.appendChild(addCatIn);
 
     // Composer category chips
     const cc = $('vaultComposerCats');
@@ -1461,7 +1530,16 @@
     }
 
     const baseUrl = location.origin + location.pathname;
-    $('shareSchemeBox').textContent = `${baseUrl}?share_url=URL&share_title=ЗАГОЛОВОК`;
+    $('shareSchemeBox').textContent = `${baseUrl}?share_url=`;
+  }
+
+  function renderActiveView() {
+    updateSyncIndicators();
+    const active = document.activeElement;
+    const isTypingInCard = active && (active.isContentEditable || active.tagName === 'TEXTAREA' || active.tagName === 'INPUT');
+    if (state.view === 'projects') renderProjectsList();
+    else if (state.view === 'detail' && !isTypingInCard) renderDetail();
+    else if (state.view === 'vault' && !isTypingInCard) renderVault();
   }
 
   function renderAll() {
@@ -1689,8 +1767,8 @@
     markHubDirty(proj);
     state.selectedId = proj.id;
     renderProjectsList();
-    renderDetail();
     setView('detail');
+    renderDetail();
   });
 
   // Vault Events
@@ -1868,6 +1946,7 @@
       setView('projects');
     }
 
+    startLiveSyncLoop();
     if (state.syncConfig && navigator.onLine) {
       syncNow(false);
     }
