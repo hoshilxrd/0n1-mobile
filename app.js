@@ -1944,6 +1944,25 @@
     });
   }
 
+  const hardReloadBtn = $('hardReloadBtn');
+  if (hardReloadBtn) {
+    hardReloadBtn.addEventListener('click', async () => {
+      hardReloadBtn.disabled = true;
+      showToast('Обновляю интерфейс...');
+      try {
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map(k => caches.delete(k)));
+        }
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map(r => r.unregister()));
+        }
+      } catch { }
+      location.replace(location.pathname + '?u=' + Date.now());
+    });
+  }
+
   $('closeLightboxBtn').addEventListener('click', closeLightbox);
   $('lightboxModal').addEventListener('click', e => { if (e.target === $('lightboxModal')) closeLightbox(); });
 
@@ -1965,7 +1984,18 @@
     initScrambleSignature($('scrambleSignSync'));
 
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      const hadController = !!navigator.serviceWorker.controller;
+      let swReloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || swReloading) return;
+        swReloading = true;
+        location.reload();
+      });
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') reg.update().catch(() => {});
+        });
+      }).catch(() => {});
     }
 
     // Restore offline state from IndexedDB
