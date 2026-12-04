@@ -61,6 +61,8 @@
 }
 
 html, body {
+  position: fixed;
+  inset: 0;
   width: 100%;
   height: 100%;
   background: var(--bg-main);
@@ -69,6 +71,7 @@ html, body {
   font-size: 15px;
   line-height: 1.45;
   overflow: hidden;
+  overscroll-behavior: none;
   -webkit-font-smoothing: antialiased;
   touch-action: manipulation;
 }
@@ -139,22 +142,21 @@ html, body {
   text-shadow: 0 0 12px rgba(52, 209, 122, 0.45);
 }
 
-/* ==================== App Shell & Safe Area ==================== */
+/* ==================== App Shell & Safe Area (Zero Bottom Gap, 120Hz Smooth) ==================== */
 .mobile-shell {
+  position: fixed;
+  inset: 0;
   display: flex;
   flex-direction: column;
   width: 100%;
   height: 100%;
-  height: 100dvh;
   background: var(--bg-main);
 }
 
 .topbar {
   flex-shrink: 0;
-  padding: calc(env(safe-area-inset-top, 0px) + 10px) 14px 10px;
-  background: rgba(13, 13, 14, 0.92);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  padding: calc(env(safe-area-inset-top, 0px) + 8px) 14px 9px;
+  background: #0d0d0e;
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
@@ -204,9 +206,10 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
-  border-radius: 7px;
-  background: var(--fill-1);
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: var(--card);
   border: 1px solid var(--line);
   font: 500 11px var(--mono);
   color: var(--muted);
@@ -244,8 +247,8 @@ html, body {
 }
 
 .icon-btn {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--card);
@@ -253,7 +256,9 @@ html, body {
   display: grid;
   place-items: center;
   cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease;
 }
+.icon-btn:active { transform: scale(0.93); background: var(--surface); }
 .icon-btn svg {
   width: 15px;
   height: 15px;
@@ -270,15 +275,21 @@ html, body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 12px 14px 22px;
+  padding: 12px 14px 18px;
 }
 .view-pane {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 11px;
   max-width: 680px;
   margin: 0 auto;
+  animation: pane-in 0.14s cubic-bezier(0.2, 0.9, 0.2, 1);
+}
+@keyframes pane-in {
+  from { opacity: 0.6; transform: translate3d(0, 4px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 /* Search Input (16px prevents iOS Safari zoom) */
@@ -331,11 +342,12 @@ html, body {
   width: calc(50% - 3px);
   border-radius: 8px;
   background: var(--inverse);
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+  transition: transform 0.16s cubic-bezier(0.2, 0.9, 0.2, 1);
   pointer-events: none;
 }
 .tabs.ext-active .tab-indicator {
-  transform: translateX(100%);
+  transform: translate3d(100%, 0, 0);
 }
 .tabs button {
   position: relative;
@@ -1114,23 +1126,74 @@ html, body {
   border-radius: 8px;
   padding: 7px 10px;
 }
+.share-guide-card {
+  gap: 0;
+}
+.share-guide-sum {
+  list-style: none;
+  cursor: pointer;
+}
+.share-guide-sum::-webkit-details-marker {
+  display: none;
+}
+.share-guide-card[open] .share-guide-sum {
+  margin-bottom: 10px;
+}
+.guide-steps {
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  line-height: 1.48;
+  margin-bottom: 10px;
+}
+.guide-steps strong { color: var(--text); }
+.share-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .share-url-box {
+  flex: 1;
+  min-width: 0;
   display: block;
-  padding: 8px 10px;
+  padding: 7px 9px;
   border-radius: 8px;
   background: var(--surface);
   border: 1px solid var(--line);
   font: 500 11.5px var(--mono);
   color: var(--blue);
-  word-break: break-all;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   user-select: all;
+}
+
+/* Vault New Category Input */
+.vault-cat-add {
+  height: 30px;
+  width: 96px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--text);
+  font: 400 16px var(--font);
+  outline: none;
+  flex-shrink: 0;
+}
+.vault-cat-add::placeholder {
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
 /* Scramble Signature */
 .signature-row {
   display: flex;
   justify-content: center;
-  padding: 10px 0 4px;
+  padding: 8px 0 2px;
 }
 .scramble-sign {
   font: 500 12px var(--mono);
@@ -1142,15 +1205,13 @@ html, body {
 }
 .scramble-sign .c.ok { color: var(--muted); }
 
-/* ==================== Bottom Tab Navigation ==================== */
+/* ==================== Bottom Tab Navigation (Hugs iPhone 16 Edge, Zero Empty Gap) ==================== */
 .bottom-nav {
   flex-shrink: 0;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  padding: 6px 10px calc(env(safe-area-inset-bottom, 0px) + 6px);
-  background: rgba(22, 22, 24, 0.94);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  padding: 7px 10px max(calc(env(safe-area-inset-bottom, 0px) - 10px), 8px);
+  background: #131315;
   border-top: 1px solid var(--line);
   gap: 6px;
 }
@@ -1167,6 +1228,10 @@ html, body {
   color: var(--muted);
   font: 500 11px var(--font);
   cursor: pointer;
+  transition: transform 0.11s ease, background 0.12s ease, color 0.12s ease;
+}
+.bnav-btn:active {
+  transform: scale(0.95);
 }
 .bnav-btn svg {
   width: 19px;
@@ -1174,7 +1239,7 @@ html, body {
 }
 .bnav-btn.active {
   color: var(--text);
-  background: var(--fill-1);
+  background: var(--fill-2);
 }
 
 /* ==================== Modals & Lightbox ==================== */
@@ -1182,9 +1247,7 @@ html, body {
   position: fixed;
   inset: 0;
   z-index: 200;
-  background: rgba(0, 0, 0, 0.76);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(0, 0, 0, 0.8);
   display: flex;
   align-items: center;
   justify-content: center;
