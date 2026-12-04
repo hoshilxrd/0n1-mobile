@@ -1244,89 +1244,39 @@ body {
 }
 .scramble-sign .c.ok { color: var(--muted); }
 
-/* ==================== Flat Minimalist Bottom Dock (Pure 2D, 120Hz Sliding Tab) ==================== */
-.bottom-nav-wrap {
-  flex-shrink: 0;
-  background-color: #0d0d0e;
-  padding: 8px 14px max(calc(env(safe-area-inset-bottom, 0px) - 8px), 16px);
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-}
+/* ==================== Clean Flat Bottom Tab Bar ==================== */
 .bottom-nav {
-  position: relative;
-  max-width: 440px;
-  margin: 0 auto;
+  flex-shrink: 0;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  padding: 4px;
-  border-radius: 14px;
-  background: #151518;
-  border: 1px solid rgba(255, 255, 255, 0.085);
+  padding: 8px 10px max(env(safe-area-inset-bottom, 0px), 22px);
+  background: #131315;
+  border-top: 1px solid var(--line);
+  gap: 6px;
 }
-.bnav-slider {
-  position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: 4px;
-  width: calc((100% - 8px) / 3);
-  border-radius: 10px;
-  background: #25252b;
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  will-change: transform;
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-  pointer-events: none;
-}
-.bottom-nav[data-active-idx="0"] .bnav-slider { transform: translate3d(0%, 0, 0); }
-.bottom-nav[data-active-idx="1"] .bnav-slider { transform: translate3d(100%, 0, 0); }
-.bottom-nav[data-active-idx="2"] .bnav-slider { transform: translate3d(200%, 0, 0); }
-
 .bnav-btn {
-  position: relative;
-  z-index: 1;
-  height: 46px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  padding: 4px;
+  gap: 4px;
+  padding: 7px 4px;
   border-radius: 10px;
   border: 0;
   background: transparent;
-  color: #777783;
-  font: 500 10.5px var(--font);
-  letter-spacing: 0.01em;
+  color: var(--muted);
+  font: 500 11px var(--font);
   cursor: pointer;
-  transition: color 0.14s ease;
+  transition: background 0.12s ease, color 0.12s ease;
 }
-.bnav-icon {
-  position: relative;
+.bnav-btn svg {
   width: 20px;
   height: 20px;
-  display: grid;
-  place-items: center;
-}
-.bnav-icon svg {
-  width: 19px;
-  height: 19px;
 }
 .bnav-btn.active {
-  color: #ffffff;
-  font-weight: 600;
+  color: var(--text);
+  background: var(--fill-2);
 }
-.bnav-dot {
-  position: absolute;
-  top: -2px;
-  right: -4px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  border: 1.5px solid #151518;
-  background: var(--muted-2);
-}
-.bnav-dot.ok { background: var(--green); }
-.bnav-dot.syncing { background: var(--blue); animation: pulse 1s infinite ease-in-out; }
-.bnav-dot.err { background: var(--red); }
-.bnav-dot.offline { background: var(--yellow); }
 
 /* ==================== Modals & Lightbox ==================== */
 .modal-backdrop {
