@@ -338,11 +338,10 @@ body {
   color: var(--text);
   font: 400 16px var(--font);
   outline: none;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+  transition: border-color 0.14s ease;
 }
 .search-input:focus {
-  border-color: rgba(255, 255, 255, 0.24);
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.28);
 }
 .search-input::placeholder {
   color: var(--muted);
@@ -445,9 +444,8 @@ body {
 .proj-row {
   width: 100%;
   text-align: left;
-  background: linear-gradient(180deg, #1b1b1f 0%, #161619 100%);
+  background: #17171a;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
   border-radius: var(--r-row);
   padding: 12px 13px;
   display: flex;
@@ -456,11 +454,11 @@ body {
   color: inherit;
   font: inherit;
   cursor: pointer;
-  transition: transform 0.1s ease, border-color 0.12s ease;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
 .proj-row:active {
-  transform: scale(0.986);
-  border-color: rgba(255, 255, 255, 0.16);
+  background: #1f1f24;
+  border-color: rgba(255, 255, 255, 0.15);
 }
 .proj-row-top {
   display: flex;
@@ -527,11 +525,10 @@ body {
 /* ==================== Detail Card ==================== */
 .detail-head-card,
 .card {
-  background: linear-gradient(180deg, #1b1b1f 0%, #161619 100%);
+  background: #17171a;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
   border-radius: var(--r-card);
-  padding: 14px 14px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -945,19 +942,18 @@ body {
   padding: 0 12px;
   border-radius: 9px;
   border: 1px solid rgba(255, 255, 255, 0.085);
-  background: #111114;
+  background: #121215;
   color: var(--text);
   font: 400 16px var(--font);
   outline: none;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+  transition: border-color 0.14s ease;
 }
 .vault-in.mono {
   font-family: var(--mono);
   font-size: 14px;
 }
 .vault-in:focus {
-  border-color: rgba(255, 255, 255, 0.25);
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.28);
 }
 .vault-in::placeholder { color: var(--muted-2); }
 
@@ -1002,9 +998,8 @@ body {
   gap: 10px;
 }
 .vault-card {
-  background: linear-gradient(180deg, #1b1b1f 0%, #161619 100%);
+  background: #17171a;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
   border-radius: var(--r-card);
   padding: 13px 14px;
   display: flex;
@@ -1097,15 +1092,15 @@ body {
   height: 40px;
   padding: 0 16px;
   border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 0;
   background: var(--inverse);
   color: var(--on-inverse);
   font: 600 13.5px var(--font);
   cursor: pointer;
-  transition: transform 0.1s ease, background 0.12s ease, opacity 0.12s ease;
+  transition: opacity 0.12s ease;
 }
 .btn-primary:active:not(:disabled) {
-  transform: scale(0.975);
+  opacity: 0.84;
 }
 .btn-primary.sm {
   height: 34px;
@@ -1114,9 +1109,9 @@ body {
   border-radius: 8px;
 }
 .btn-primary:disabled {
-  background: rgba(255, 255, 255, 0.055);
-  color: rgba(255, 255, 255, 0.34);
-  border-color: rgba(255, 255, 255, 0.075);
+  background: #1f1f24;
+  color: #5e5e69;
+  border: 1px solid rgba(255, 255, 255, 0.065);
   opacity: 1;
   cursor: default;
 }
@@ -1249,12 +1244,12 @@ body {
 }
 .scramble-sign .c.ok { color: var(--muted); }
 
-/* ==================== Floating Antigravity Bottom Dock (120Hz Sliding Keycap) ==================== */
+/* ==================== Flat Minimalist Bottom Dock (Pure 2D, 120Hz Sliding Tab) ==================== */
 .bottom-nav-wrap {
   flex-shrink: 0;
   background-color: #0d0d0e;
   padding: 8px 14px max(calc(env(safe-area-inset-bottom, 0px) - 8px), 16px);
-  border-top: 1px solid rgba(255, 255, 255, 0.045);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
 .bottom-nav {
   position: relative;
@@ -1264,9 +1259,8 @@ body {
   grid-template-columns: repeat(3, 1fr);
   padding: 4px;
   border-radius: 14px;
-  background: linear-gradient(180deg, #1a1a1e 0%, #131316 100%);
-  border: 1px solid rgba(255, 255, 255, 0.105);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.065);
+  background: #151518;
+  border: 1px solid rgba(255, 255, 255, 0.085);
 }
 .bnav-slider {
   position: absolute;
@@ -1275,24 +1269,11 @@ body {
   left: 4px;
   width: calc((100% - 8px) / 3);
   border-radius: 10px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.065) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  background: #25252b;
+  border: 1px solid rgba(255, 255, 255, 0.11);
   will-change: transform;
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: none;
-}
-.bnav-slider::after {
-  content: '';
-  position: absolute;
-  top: -1px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 22px;
-  height: 2px;
-  border-radius: 2px;
-  background: #ffffff;
-  box-shadow: 0 0 8px rgba(255, 255, 255, 0.7);
 }
 .bottom-nav[data-active-idx="0"] .bnav-slider { transform: translate3d(0%, 0, 0); }
 .bottom-nav[data-active-idx="1"] .bnav-slider { transform: translate3d(100%, 0, 0); }
@@ -1301,7 +1282,7 @@ body {
 .bnav-btn {
   position: relative;
   z-index: 1;
-  height: 48px;
+  height: 46px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1313,12 +1294,9 @@ body {
   background: transparent;
   color: #777783;
   font: 500 10.5px var(--font);
-  letter-spacing: 0.015em;
+  letter-spacing: 0.01em;
   cursor: pointer;
-  transition: transform 0.1s ease, color 0.16s ease;
-}
-.bnav-btn:active {
-  transform: scale(0.93);
+  transition: color 0.14s ease;
 }
 .bnav-icon {
   position: relative;
@@ -1330,14 +1308,10 @@ body {
 .bnav-icon svg {
   width: 19px;
   height: 19px;
-  transition: transform 0.16s ease;
 }
 .bnav-btn.active {
   color: #ffffff;
   font-weight: 600;
-}
-.bnav-btn.active .bnav-icon svg {
-  transform: translateY(-0.5px);
 }
 .bnav-dot {
   position: absolute;
@@ -1346,10 +1320,10 @@ body {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  border: 1.5px solid #161619;
+  border: 1.5px solid #151518;
   background: var(--muted-2);
 }
-.bnav-dot.ok { background: var(--green); box-shadow: 0 0 6px rgba(52, 209, 122, 0.75); }
+.bnav-dot.ok { background: var(--green); }
 .bnav-dot.syncing { background: var(--blue); animation: pulse 1s infinite ease-in-out; }
 .bnav-dot.err { background: var(--red); }
 .bnav-dot.offline { background: var(--yellow); }
