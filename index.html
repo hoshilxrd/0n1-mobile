@@ -11,9 +11,12 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=3" />
   <title>0N1 Hub</title>
-  <link rel="preload" href="fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preconnect" href="https://api.github.com" crossorigin />
+  <link rel="preload" href="fonts/inter-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=10" />
+  <link rel="preload" href="fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="styles.css?v=11" />
 </head>
 <body>
   <!-- Fast Cinematic CMD Scramble Boot Screen (no password prompt, ~0.7s) -->
@@ -281,16 +284,19 @@
 
         <details class="card share-guide-card" open>
           <summary class="card-eyebrow share-guide-sum">
-            <span>Поделиться в 0N1 Hub (без Safari)</span>
-            <span class="tag-mono">iOS Команда ▾</span>
+            <span>Команды iOS (без Safari)</span>
+            <span class="tag-mono">2 шортката ▾</span>
           </summary>
           <ol class="guide-steps">
-            <li>Нажми <strong>Скопировать токен</strong> → <strong>Скачать команду</strong> → выбери <strong>Сохранить в Файлы</strong> и открой файл <code>0N1 Hub.shortcut</code> в «Файлах» → вставь токен → <strong>Добавить команду</strong>.</li>
-            <li>Чтобы закрепить наверху: нажми <em>Поделиться</em> в любом приложении → вниз → <strong>Править действия</strong> → <strong>+</strong> рядом с <strong>0N1 Hub</strong>.</li>
+            <li>Нажми <strong>Скопировать токен</strong> (один и тот же для обеих команд) → скачай нужную команду → <strong>Сохранить в Файлы</strong> → открой файл → вставь токен → <strong>Добавить команду</strong>.</li>
+            <li><strong>0N1 Hub</strong> — полный (Тема → Заголовок → Описание). <strong>0N1 Quick</strong> — моментальный из буфера в «Разное» (текст сразу без окон с 1-й строкой в заголовке; для ссылки 1 быстрое окошко описания).</li>
           </ol>
-          <div class="share-copy-row">
-            <button type="button" class="action-chip" id="copyShortcutTokenBtn">Скопировать токен</button>
-            <button type="button" class="btn-primary sm" id="installShortcutBtn">Скачать команду</button>
+          <div class="share-copy-col">
+            <button type="button" class="action-chip share-tok-btn" id="copyShortcutTokenBtn">Скопировать токен</button>
+            <div class="share-copy-row">
+              <button type="button" class="btn-primary sm" id="installShortcutBtn">0N1 Hub (полный)</button>
+              <button type="button" class="btn-primary sm" id="installQuickShortcutBtn">0N1 Quick (1 тап)</button>
+            </div>
           </div>
         </details>
 
@@ -435,6 +441,6 @@
   <!-- Toast Bar -->
   <div class="toast-bar hidden" id="toastBar"></div>
 
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=11" defer></script>
 </body>
 </html>
