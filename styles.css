@@ -1495,6 +1495,35 @@ body {
   align-items: center;
   gap: 6px;
 }
+.limits-toolbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.mini-bell-btn {
+  width: 32px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.mini-bell-btn:active {
+  transform: scale(0.93);
+}
+.mini-bell-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.mini-bell-btn.on {
+  color: var(--green);
+  background: var(--green-soft);
+  border-color: rgba(52, 209, 122, 0.35);
+}
 .limits-sync-tag {
   color: var(--green);
   background: var(--green-soft);
