@@ -54,6 +54,31 @@
         tx.onerror = () => rej(tx.error);
       });
     }
+    async function getMany(store, keys) {
+      const db = await open();
+      return new Promise((res, rej) => {
+        const tx = db.transaction(store, 'readonly');
+        const os = tx.objectStore(store);
+        const out = {};
+        for (const k of keys) {
+          const r = os.get(k);
+          r.onsuccess = () => { out[k] = r.result; };
+        }
+        tx.oncomplete = () => res(out);
+        tx.onerror = () => rej(tx.error);
+      });
+    }
+    async function setMany(store, entries) {
+      if (!entries || entries.length === 0) return;
+      const db = await open();
+      return new Promise((res, rej) => {
+        const tx = db.transaction(store, 'readwrite');
+        const os = tx.objectStore(store);
+        for (const [k, v] of entries) os.put(v, k);
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+    }
     async function del(store, key) {
       const db = await open();
       return new Promise((res, rej) => {
@@ -63,7 +88,7 @@
         tx.onerror = () => rej(tx.error);
       });
     }
-    return { get, set, del };
+    return { get, set, getMany, setMany, del };
   })();
 
   // =========================================================
@@ -114,13 +139,26 @@
     dirtyHub: false,
     dirtyVault: false,
     dirtyLimits: false,
+    hubEditGen: 0,
+    vaultEditGen: 0,
+    limitsEditGen: 0,
     limitsTicker: null,
+    limitsTickerMs: 0,
     pendingUploads: [], // [{ remotePath }]
     syncTimer: null,
+    saveTimer: null,
+    pendingSaveKeys: new Set(),
     livePollTimer: null,
     lastHeadEtag: null,
     lastHeadSha: null,
-    blobUrls: new Map()
+    fileEtags: {}, // { 'sync/hub-data.json': { etag, sha } }
+    viewDirty: { projects: true, limits: true, vault: true },
+    viewScrollTop: {},
+    scramblePlayed: new Set(),
+    blobUrls: new Map(),      // full-res / video LRU (max 20)
+    thumbUrls: new Map(),     // lightweight 240px thumbnails
+    inflightMedia: new Map(),
+    inflightThumbs: new Map()
   };
 
   let toastTimer = null;
@@ -142,18 +180,24 @@
   function scrambleLine(el, target, durationMs, delayMs) {
     return new Promise(resolve => {
       if (!el) { resolve(); return; }
+      const gen = (el._scrambleGen || 0) + 1;
+      el._scrambleGen = gen;
       setTimeout(() => {
+        if (el._scrambleGen !== gen) { resolve(); return; }
         el.innerHTML = '';
+        const frag = document.createDocumentFragment();
         const cells = [...target].map(ch => {
           const sp = document.createElement('span');
           sp.className = 'c';
-          el.appendChild(sp);
+          frag.appendChild(sp);
           return { el: sp, to: ch, done: false, tick: 0 };
         });
+        el.appendChild(frag);
         const start = performance.now();
-        const stepMs = Math.max(10, (durationMs - 60) / Math.max(1, cells.length));
-        cells.forEach((c, i) => { c.at = start + 35 + i * stepMs + Math.random() * 35; });
+        const stepMs = Math.max(8, (durationMs - 40) / Math.max(1, cells.length));
+        cells.forEach((c, i) => { c.at = start + 18 + i * stepMs + Math.random() * 20; });
         function frame(now) {
+          if (el._scrambleGen !== gen) { resolve(); return; }
           let left = 0;
           for (const c of cells) {
             if (c.done) continue;
@@ -164,7 +208,7 @@
             } else {
               left++;
               if (c.to === ' ') { c.el.textContent = ' '; c.el.classList.add('ok'); }
-              else if (now >= c.tick) { c.el.textContent = randGlyph(); c.tick = now + 32; }
+              else if (now >= c.tick) { c.el.textContent = randGlyph(); c.tick = now + 28; }
             }
           }
           if (left > 0) requestAnimationFrame(frame);
@@ -175,25 +219,46 @@
     });
   }
 
-  async function runBootAnimation() {
+  function runBootAnimation(skipFast = false) {
     const overlay = $('bootOverlay');
     if (!overlay) return;
-    await scrambleLine($('bootHead'), '0N1_HUB // MOBILE', 110, 10);
-    await scrambleLine($('bootUser'), '0N1', 85, 8);
-    await scrambleLine($('bootPass'), '••••••••', 105, 8);
+    let alreadyBooted = false;
+    try { alreadyBooted = sessionStorage.getItem('0n1_booted') === '1'; } catch { }
+    if (skipFast || alreadyBooted) {
+      overlay.remove();
+      return;
+    }
+    try { sessionStorage.setItem('0n1_booted', '1'); } catch { }
+    // Overlapped fast CMD scramble (~210ms total, non-blocking pointer-events: none)
     $('bootAccess')?.classList.add('granted');
-    await scrambleLine($('bootAccess'), 'GRANTED', 115, 8);
-    setTimeout(() => {
-      overlay.classList.add('done');
-      setTimeout(() => overlay.remove(), 170);
-    }, 85);
+    Promise.all([
+      scrambleLine($('bootHead'), '0N1_HUB // MOBILE', 90, 0),
+      scrambleLine($('bootUser'), '0N1', 65, 28),
+      scrambleLine($('bootPass'), '••••••••', 80, 52),
+      scrambleLine($('bootAccess'), 'GRANTED', 85, 76)
+    ]).then(() => {
+      setTimeout(() => {
+        overlay.classList.add('done');
+        setTimeout(() => overlay.remove(), 170);
+      }, 45);
+    });
   }
 
-  function initScrambleSignature(el) {
+  function bindScrambleSignature(el) {
+    if (!el || el._scrambleBound) return;
+    el._scrambleBound = true;
+    el.addEventListener('click', () => scrambleLine(el, 'by 0N1', 300, 0));
+  }
+
+  function playSignatureForView(v) {
+    const map = { projects: 'scrambleSignProj', limits: 'scrambleSignLimits', vault: 'scrambleSignVault', sync: 'scrambleSignSync' };
+    const id = map[v];
+    if (!id || state.scramblePlayed.has(id)) return;
+    const el = $(id);
     if (!el) return;
-    const play = () => scrambleLine(el, 'by 0N1', 360, 0);
-    play();
-    el.addEventListener('click', play);
+    state.scramblePlayed.add(id);
+    bindScrambleSignature(el);
+    scrambleLine(el, 'by 0N1', 280, 0);
   }
 
   // =========================================================
@@ -263,10 +328,48 @@
     return 'pending';
   }
 
-  function autoSizeTextarea(el) {
+  const _autoSizePending = new Set();
+  let _autoSizeRaf = 0;
+  function autoSizeTextarea(el, immediate = false) {
     if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = Math.max(36, el.scrollHeight) + 'px';
+    if (immediate) {
+      el.style.height = 'auto';
+      el.style.height = Math.max(36, el.scrollHeight) + 'px';
+      return;
+    }
+    _autoSizePending.add(el);
+    if (_autoSizeRaf) return;
+    _autoSizeRaf = requestAnimationFrame(() => {
+      _autoSizeRaf = 0;
+      const list = [..._autoSizePending];
+      _autoSizePending.clear();
+      // Batch writes first, then reads, then writes (zero interleaved layout thrashing)
+      for (const ta of list) ta.style.height = 'auto';
+      const heights = list.map(ta => Math.max(36, ta.scrollHeight));
+      for (let i = 0; i < list.length; i++) list[i].style.height = heights[i] + 'px';
+    });
+  }
+
+  function extractFirstLineTitle(text) {
+    if (!text) return '';
+    const lines = String(text).split(/\r?\n/);
+    for (const raw of lines) {
+      const t = raw.trim();
+      if (t) return t.length > 54 ? t.slice(0, 54).trimEnd() + '…' : t;
+    }
+    return '';
+  }
+
+  function enableLazyEditable(el, onCommit) {
+    el.addEventListener('click', () => {
+      if (el.contentEditable === 'true') return;
+      el.contentEditable = 'true';
+      el.focus();
+    });
+    el.addEventListener('blur', () => {
+      el.contentEditable = 'false';
+      onCommit();
+    });
   }
 
   function extractDomainTitle(url) {
@@ -325,16 +428,18 @@
   }
 
   function bytesToBase64(bytes) {
-    let bin = '';
+    if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
+    const parts = [];
     const chunk = 0x8000;
     for (let i = 0; i < bytes.length; i += chunk) {
-      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+      parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunk)));
     }
-    return btoa(bin);
+    return btoa(parts.join(''));
   }
 
   function base64ToBytes(b64) {
     const clean = b64.replace(/[\r\n\s]+/g, '');
+    if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(clean);
     const bin = atob(clean);
     const out = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
@@ -384,14 +489,30 @@
       return aesKey;
     }
 
-    function isEncryptedJson(text) {
-      if (!text) return false;
+    function parseMaybeEncrypted(text) {
+      if (!text) return { parsed: null, encrypted: false };
       try {
         const obj = JSON.parse(text);
-        return !!(obj && obj.encrypted === true && String(obj.alg || '').toUpperCase() === 'AES-256-GCM' && typeof obj.ct === 'string');
+        const enc = !!(obj && obj.encrypted === true && String(obj.alg || '').toUpperCase() === 'AES-256-GCM' && typeof obj.ct === 'string');
+        return { parsed: obj, encrypted: enc };
       } catch {
-        return false;
+        return { parsed: null, encrypted: false };
       }
+    }
+
+    function isEncryptedJson(text) {
+      return parseMaybeEncrypted(text).encrypted;
+    }
+
+    async function decryptEnvelope(env, passphrase) {
+      if (!passphrase) throw new Error('PASS_REQUIRED');
+      const salt = base64ToBytes(env.salt || '');
+      const iv = base64ToBytes(env.iv || '');
+      const ct = base64ToBytes(env.ct || '');
+      const iter = Number(env.iter) > 0 ? Number(env.iter) : DEFAULT_ITER;
+      const key = await deriveKey(passphrase, salt, iter);
+      const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+      return new TextDecoder().decode(plainBuf);
     }
 
     function isEncryptedMedia(bytes) {
@@ -464,7 +585,7 @@
       return 'image/jpeg';
     }
 
-    return { isEncryptedJson, isEncryptedMedia, encryptJson, decryptJson, encryptMedia, decryptMedia, mimeFromPath };
+    return { isEncryptedJson, parseMaybeEncrypted, isEncryptedMedia, encryptJson, decryptJson, decryptEnvelope, encryptMedia, decryptMedia, mimeFromPath };
   })();
 
   // =========================================================
@@ -474,16 +595,22 @@
     return p.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').split('/').map(encodeURIComponent).join('/');
   }
 
-  async function ghGetText(repo, token, path) {
+  async function ghGetText(repo, token, path, cachedMeta = null) {
+    const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' };
+    if (cachedMeta && cachedMeta.etag) headers['If-None-Match'] = cachedMeta.etag;
     const resp = await fetch(`https://api.github.com/repos/${repo}/contents/${escapePath(path)}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+      headers,
       cache: 'no-store'
     });
-    if (resp.status === 404) return { text: null, sha: null };
+    if (resp.status === 304) {
+      return { notModified: true, text: null, sha: cachedMeta?.sha || null, etag: cachedMeta?.etag || null };
+    }
+    if (resp.status === 404) return { notModified: false, text: null, sha: null, etag: null };
     if (!resp.ok) throw new Error(`GitHub GET ${path}: HTTP ${resp.status}`);
+    const etag = resp.headers.get('ETag') || null;
     const obj = await resp.json();
     if (obj && obj.content) {
-      return { text: base64ToUtf8(obj.content), sha: obj.sha || null };
+      return { notModified: false, text: base64ToUtf8(obj.content), sha: obj.sha || null, etag };
     }
     // File > 1 MB fallback: raw media fetch
     const rawResp = await fetch(`https://api.github.com/repos/${repo}/contents/${escapePath(path)}`, {
@@ -491,7 +618,7 @@
       cache: 'no-store'
     });
     if (!rawResp.ok) throw new Error(`GitHub RAW ${path}: HTTP ${rawResp.status}`);
-    return { text: await rawResp.text(), sha: obj?.sha || null };
+    return { notModified: false, text: await rawResp.text(), sha: obj?.sha || null, etag };
   }
 
   async function ghGetRawBlob(repo, token, path) {
@@ -505,8 +632,9 @@
 
   async function ghPutBytes(repo, token, path, bytes, existingSha, message) {
     let sha = existingSha || null;
+    const encodedContent = bytesToBase64(bytes);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const body = { message, content: bytesToBase64(bytes) };
+      const body = { message, content: encodedContent };
       if (sha) body.sha = sha;
       const resp = await fetch(`https://api.github.com/repos/${repo}/contents/${escapePath(path)}`, {
         method: 'PUT',
@@ -517,7 +645,14 @@
         },
         body: JSON.stringify(body)
       });
-      if (resp.ok) return true;
+      if (resp.ok) {
+        try {
+          const j = await resp.json();
+          return { ok: true, sha: j?.content?.sha || sha };
+        } catch {
+          return { ok: true, sha };
+        }
+      }
       if ((resp.status === 409 || resp.status === 422) && attempt === 0) {
         const latest = await ghGetText(repo, token, path).catch(() => ({ sha: null }));
         sha = latest.sha;
@@ -525,7 +660,7 @@
       }
       throw new Error(`GitHub PUT ${path}: HTTP ${resp.status}`);
     }
-    return false;
+    return { ok: false, sha };
   }
 
   async function ghDeleteFile(repo, token, path, sha, message) {
@@ -620,7 +755,7 @@
     const delTaskSet = new Set(delTasks.map(s => s.toLowerCase()));
     const delProjSet = new Set(delProjs.map(s => s.toLowerCase()));
 
-    const remMap = new Map((remote.projects || []).map(p => [String(p.id || '').toLowerCase(), p]));
+    const locMap = new Map((local.projects || []).map(p => [String(p.id || '').toLowerCase(), p]));
     const seen = new Set();
     const merged = [];
 
@@ -656,7 +791,7 @@
       const k = String(rp.id || '').toLowerCase();
       if (!k || delProjSet.has(k) || seen.has(k)) continue;
       seen.add(k);
-      const lp = (local.projects || []).find(x => String(x.id || '').toLowerCase() === k);
+      const lp = locMap.get(k);
       if (lp) merged.push(mergeOneProj(lp, rp));
       else merged.push({
         ...rp,
@@ -813,11 +948,14 @@
         if (rawUrl && !validUrl) {
           if (!contentStr) contentStr = rawUrl;
           else if (!contentStr.includes(rawUrl)) contentStr = rawUrl + '\n' + contentStr;
-          if (!titleStr) titleStr = rawUrl.length > 60 ? rawUrl.slice(0, 60) + '…' : rawUrl;
+          if (!titleStr) titleStr = extractFirstLineTitle(rawUrl);
+        }
+        if (!titleStr) {
+          titleStr = validUrl ? validUrl : (extractFirstLineTitle(contentStr) || 'Заметка с iPhone');
         }
         const note = {
           id: uid('inb'),
-          title: titleStr || (validUrl ? extractDomainTitle(validUrl) : 'Заметка с iPhone'),
+          title: titleStr,
           url: validUrl,
           content: contentStr,
           category: (raw.category || '').trim() || (validUrl ? 'Ссылки' : 'Разное'),
@@ -847,13 +985,38 @@
     return { outNotes, toDelete };
   }
 
-  async function saveLocalCache() {
-    await DB.set('kv', 'hubData', state.hubData);
-    await DB.set('kv', 'vaultData', state.vaultData);
-    await DB.set('kv', 'limitsData', state.limitsData);
-    await DB.set('kv', 'dirty', { hub: state.dirtyHub, vault: state.dirtyVault, limits: state.dirtyLimits });
-    await DB.set('kv', 'pendingUploads', state.pendingUploads);
-    await DB.set('kv', 'lastSyncAt', state.lastSyncAt);
+  async function saveLocalCache(keys = null) {
+    const targetKeys = keys || ['hubData', 'vaultData', 'limitsData', 'dirty', 'pendingUploads', 'lastSyncAt', 'syncMeta'];
+    const entries = [];
+    for (const k of targetKeys) {
+      if (k === 'hubData') entries.push(['hubData', state.hubData]);
+      else if (k === 'vaultData') entries.push(['vaultData', state.vaultData]);
+      else if (k === 'limitsData') entries.push(['limitsData', state.limitsData]);
+      else if (k === 'dirty') entries.push(['dirty', { hub: state.dirtyHub, vault: state.dirtyVault, limits: state.dirtyLimits }]);
+      else if (k === 'pendingUploads') entries.push(['pendingUploads', state.pendingUploads]);
+      else if (k === 'lastSyncAt') entries.push(['lastSyncAt', state.lastSyncAt]);
+      else if (k === 'syncMeta') entries.push(['syncMeta', { lastHeadEtag: state.lastHeadEtag, lastHeadSha: state.lastHeadSha, fileEtags: state.fileEtags }]);
+    }
+    if (entries.length > 0) await DB.setMany('kv', entries);
+  }
+
+  function scheduleSaveCache(keys, delayMs = 280) {
+    for (const k of keys) state.pendingSaveKeys.add(k);
+    clearTimeout(state.saveTimer);
+    if (delayMs <= 0) {
+      flushPendingCache();
+      return;
+    }
+    state.saveTimer = setTimeout(flushPendingCache, delayMs);
+  }
+
+  function flushPendingCache() {
+    clearTimeout(state.saveTimer);
+    state.saveTimer = null;
+    if (state.pendingSaveKeys.size === 0) return;
+    const keys = [...state.pendingSaveKeys];
+    state.pendingSaveKeys.clear();
+    saveLocalCache(keys).catch(() => {});
   }
 
   function scheduleSync(delayMs = 1000) {
@@ -865,8 +1028,8 @@
     }, delayMs);
   }
 
-  async function checkRemoteHeadChanged() {
-    if (!state.syncConfig || !navigator.onLine || state.syncing) return false;
+  async function checkRemoteHeadChanged(force = false) {
+    if (!state.syncConfig || !navigator.onLine || (!force && state.syncing)) return false;
     try {
       const headers = {
         Authorization: `Bearer ${state.syncConfig.token}`,
@@ -883,9 +1046,10 @@
       if (etag) state.lastHeadEtag = etag;
       const arr = await resp.json();
       if (Array.isArray(arr) && arr.length > 0 && arr[0].sha) {
-        if (arr[0].sha === state.lastHeadSha) return false;
+        const changed = arr[0].sha !== state.lastHeadSha;
         state.lastHeadSha = arr[0].sha;
-        return true;
+        scheduleSaveCache(['syncMeta'], 400);
+        return changed;
       }
       return true;
     } catch {
@@ -897,10 +1061,10 @@
     clearInterval(state.livePollTimer);
     state.livePollTimer = setInterval(async () => {
       if (document.visibilityState !== 'visible' || !state.syncConfig || !navigator.onLine || state.syncing) return;
-      if (await checkRemoteHeadChanged()) {
+      if (await checkRemoteHeadChanged(false)) {
         syncNow(false);
       }
-    }, 5000);
+    }, 12000);
   }
 
   async function syncNow(manual = false) {
@@ -916,71 +1080,87 @@
     }
     if (state.syncing) return;
 
+    flushPendingCache();
     state.syncing = true;
     state.lastSyncError = '';
     updateSyncIndicators();
 
+    let shouldRefreshHead = false;
     try {
       const { repo, token } = state.syncConfig;
       const pass = (state.vaultPassphrase || '').trim();
+      const startHubGen = state.hubEditGen;
+      const startVaultGen = state.vaultEditGen;
+      const startLimitsGen = state.limitsEditGen;
 
-      // 1. Pull remote hub-data.json, private-vault.json, and ai-limits.json FIRST
+      // 1. Pull remote files in parallel using ETag conditional GET (304 = 0 parse / 0 PBKDF2!)
+      const useEtag = !manual;
       const [remHubRes, remVaultRes, remLimitsRes] = await Promise.all([
-        ghGetText(repo, token, 'sync/hub-data.json'),
-        ghGetText(repo, token, 'sync/private-vault.json'),
-        ghGetText(repo, token, 'sync/ai-limits.json')
+        ghGetText(repo, token, 'sync/hub-data.json', useEtag ? state.fileEtags['sync/hub-data.json'] : null),
+        ghGetText(repo, token, 'sync/private-vault.json', useEtag ? state.fileEtags['sync/private-vault.json'] : null),
+        ghGetText(repo, token, 'sync/ai-limits.json', useEtag ? state.fileEtags['sync/ai-limits.json'] : null)
       ]);
 
-      const remoteHub = remHubRes.text ? JSON.parse(remHubRes.text) : null;
+      const remoteHub = remHubRes.notModified ? null : (remHubRes.text ? JSON.parse(remHubRes.text) : null);
 
-      // Decrypt remote private-vault.json if encrypted (NEVER overwrite remote vault when locked/wrong phrase!)
+      // Parse envelopes once & decrypt private-vault.json + ai-limits.json in PARALLEL!
+      const vaultParsed = remVaultRes.notModified ? { parsed: null, encrypted: false } : VaultCrypto.parseMaybeEncrypted(remVaultRes.text);
+      const limitsParsed = remLimitsRes.notModified ? { parsed: null, encrypted: false } : VaultCrypto.parseMaybeEncrypted(remLimitsRes.text);
+
       let remoteVault = null;
-      const remoteVaultWasEncrypted = VaultCrypto.isEncryptedJson(remVaultRes.text);
+      let remoteLimits = null;
+      let remoteVaultWasEncrypted = remVaultRes.notModified
+        ? !!state.fileEtags['sync/private-vault.json']?.encrypted
+        : vaultParsed.encrypted;
+      let remoteLimitsWasEncrypted = remLimitsRes.notModified
+        ? !!state.fileEtags['sync/ai-limits.json']?.encrypted
+        : limitsParsed.encrypted;
+
       let vaultUnlocked = true;
       let vaultLockError = '';
+      let limitsUnlocked = true;
 
-      if (remVaultRes.text) {
-        if (remoteVaultWasEncrypted) {
+      const decJobs = [];
+      if (!remVaultRes.notModified && vaultParsed.parsed) {
+        if (vaultParsed.encrypted) {
           if (!pass) {
             vaultUnlocked = false;
             vaultLockError = 'Личные заметки зашифрованы — введи кодовую фразу на вкладке Sync';
           } else {
-            try {
-              const plain = await VaultCrypto.decryptJson(remVaultRes.text, pass);
-              remoteVault = JSON.parse(plain);
-            } catch {
-              vaultUnlocked = false;
-              vaultLockError = 'Неверная кодовая фраза — Личные заметки не расшифрованы';
-            }
+            decJobs.push(
+              VaultCrypto.decryptEnvelope(vaultParsed.parsed, pass)
+                .then(plain => { remoteVault = JSON.parse(plain); })
+                .catch(() => {
+                  vaultUnlocked = false;
+                  vaultLockError = 'Неверная кодовая фраза — Личные заметки не расшифрованы';
+                })
+            );
           }
         } else {
-          remoteVault = JSON.parse(remVaultRes.text);
+          remoteVault = vaultParsed.parsed;
         }
       }
 
-      // Decrypt remote ai-limits.json if encrypted (uses same passphrase; never overwrite when locked!)
-      let remoteLimits = null;
-      const remoteLimitsWasEncrypted = VaultCrypto.isEncryptedJson(remLimitsRes.text);
-      let limitsUnlocked = vaultUnlocked;
-
-      if (remLimitsRes.text) {
-        if (remoteLimitsWasEncrypted) {
+      if (!remLimitsRes.notModified && limitsParsed.parsed) {
+        if (limitsParsed.encrypted) {
           if (!pass) {
             limitsUnlocked = false;
           } else {
-            try {
-              const plainLim = await VaultCrypto.decryptJson(remLimitsRes.text, pass);
-              remoteLimits = JSON.parse(plainLim);
-            } catch {
-              limitsUnlocked = false;
-            }
+            decJobs.push(
+              VaultCrypto.decryptEnvelope(limitsParsed.parsed, pass)
+                .then(plain => { remoteLimits = JSON.parse(plain); })
+                .catch(() => { limitsUnlocked = false; })
+            );
           }
         } else {
-          try { remoteLimits = JSON.parse(remLimitsRes.text); } catch { }
+          remoteLimits = limitsParsed.parsed;
         }
       }
 
-      // 2. Flush queued offline photos/videos (encrypt media/vault/* when passphrase is set)
+      if (decJobs.length > 0) await Promise.all(decJobs);
+      if (!vaultUnlocked) limitsUnlocked = false;
+
+      // 2. Flush queued offline photos/videos
       if (state.pendingUploads.length > 0) {
         const remaining = [];
         for (const item of state.pendingUploads) {
@@ -1009,9 +1189,17 @@
         ? await drainRemoteInbox(repo, token)
         : { outNotes: [], toDelete: [] };
 
-      const mergedHub = mergeHubData(state.hubData, remoteHub);
-      const mergedVault = vaultUnlocked ? mergeVaultData(state.vaultData, remoteVault) : state.vaultData;
-      const mergedLimits = limitsUnlocked ? mergeLimitsData(state.limitsData, remoteLimits) : state.limitsData;
+      const normHub = d => JSON.stringify({ ...d, updatedAt: '', devHubRoot: '' });
+      const normVault = d => JSON.stringify({ ...d, updatedAt: '' });
+      const normLimits = d => JSON.stringify({ ...d, updatedAt: '' });
+
+      const prevHubNorm = normHub(state.hubData);
+      const prevVaultNorm = normVault(state.vaultData);
+      const prevLimitsNorm = normLimits(state.limitsData);
+
+      const mergedHub = remoteHub ? mergeHubData(state.hubData, remoteHub) : state.hubData;
+      const mergedVault = (vaultUnlocked && remoteVault) ? mergeVaultData(state.vaultData, remoteVault) : state.vaultData;
+      const mergedLimits = (limitsUnlocked && remoteLimits) ? mergeLimitsData(state.limitsData, remoteLimits) : state.limitsData;
 
       let healedVaultNotes = false;
       if (vaultUnlocked && Array.isArray(mergedVault.notes)) {
@@ -1029,56 +1217,82 @@
         }
       }
 
-      const normHub = d => JSON.stringify({ ...d, updatedAt: '', devHubRoot: '' });
-      const normVault = d => JSON.stringify({ ...d, updatedAt: '' });
-      const normLimits = d => JSON.stringify({ ...d, updatedAt: '' });
+      const hubRemoteChanged = !remHubRes.notModified;
+      const vaultRemoteChanged = !remVaultRes.notModified;
+      const limitsRemoteChanged = !remLimitsRes.notModified;
 
-      const pushHub = state.dirtyHub || !remoteHub || normHub(remoteHub) !== normHub(mergedHub);
-      const vaultModeChanged = (!!pass && !remoteVaultWasEncrypted) || (!pass && remoteVaultWasEncrypted);
+      const pushHub = state.dirtyHub || (hubRemoteChanged && (!remoteHub || normHub(remoteHub) !== normHub(mergedHub)));
+      const vaultModeChanged = (!!pass && !remoteVaultWasEncrypted && (remVaultRes.sha || mergedVault.notes.length > 0))
+        || (!pass && remoteVaultWasEncrypted);
       const pushVault = vaultUnlocked && (
-        state.dirtyVault || healedVaultNotes || !remoteVault || vaultModeChanged || inboxRes.outNotes.length > 0 || normVault(remoteVault) !== normVault(mergedVault)
+        state.dirtyVault || healedVaultNotes || vaultModeChanged || inboxRes.outNotes.length > 0 ||
+        (vaultRemoteChanged && (!remoteVault || normVault(remoteVault) !== normVault(mergedVault)))
       );
-      const limitsModeChanged = (!!pass && !remoteLimitsWasEncrypted) || (!pass && remoteLimitsWasEncrypted);
+      const limitsModeChanged = (!!pass && !remoteLimitsWasEncrypted && (remLimitsRes.sha || (mergedLimits.accounts || []).length > 0))
+        || (!pass && remoteLimitsWasEncrypted);
       const pushLimits = limitsUnlocked && (
-        state.dirtyLimits || (!remoteLimits && (mergedLimits.accounts || []).length > 0) || (remoteLimits && (limitsModeChanged || normLimits(remoteLimits) !== normLimits(mergedLimits)))
+        state.dirtyLimits || limitsModeChanged ||
+        (limitsRemoteChanged && ((!remoteLimits && (mergedLimits.accounts || []).length > 0) || (remoteLimits && normLimits(remoteLimits) !== normLimits(mergedLimits))))
       );
 
       if (pushHub) {
         const bytes = new TextEncoder().encode(JSON.stringify(mergedHub, null, 2));
-        await ghPutBytes(repo, token, 'sync/hub-data.json', bytes, remHubRes.sha, 'Sync hub-data from iPhone');
+        const r = await ghPutBytes(repo, token, 'sync/hub-data.json', bytes, remHubRes.sha, 'Sync hub-data from iPhone');
+        state.fileEtags['sync/hub-data.json'] = { etag: null, sha: r.sha };
+      } else if (!remHubRes.notModified && remHubRes.sha) {
+        state.fileEtags['sync/hub-data.json'] = { etag: remHubRes.etag, sha: remHubRes.sha };
       }
+
       if (pushVault) {
         const plainStr = JSON.stringify(mergedVault, null, 2);
         const wireStr = pass ? await VaultCrypto.encryptJson(plainStr, pass) : plainStr;
         const bytes = new TextEncoder().encode(wireStr);
-        await ghPutBytes(repo, token, 'sync/private-vault.json', bytes, remVaultRes.sha, pass ? 'Sync encrypted private-vault from iPhone' : 'Sync private-vault from iPhone');
+        const r = await ghPutBytes(repo, token, 'sync/private-vault.json', bytes, remVaultRes.sha, pass ? 'Sync encrypted private-vault from iPhone' : 'Sync private-vault from iPhone');
+        state.fileEtags['sync/private-vault.json'] = { etag: null, sha: r.sha, encrypted: !!pass };
+      } else if (!remVaultRes.notModified && remVaultRes.sha) {
+        state.fileEtags['sync/private-vault.json'] = { etag: remVaultRes.etag, sha: remVaultRes.sha, encrypted: remoteVaultWasEncrypted };
       }
+
       if (pushLimits) {
         const plainStr = JSON.stringify(mergedLimits, null, 2);
         const wireStr = pass ? await VaultCrypto.encryptJson(plainStr, pass) : plainStr;
         const bytes = new TextEncoder().encode(wireStr);
-        await ghPutBytes(repo, token, 'sync/ai-limits.json', bytes, remLimitsRes.sha, pass ? 'Sync encrypted ai-limits from iPhone' : 'Sync ai-limits from iPhone');
+        const r = await ghPutBytes(repo, token, 'sync/ai-limits.json', bytes, remLimitsRes.sha, pass ? 'Sync encrypted ai-limits from iPhone' : 'Sync ai-limits from iPhone');
+        state.fileEtags['sync/ai-limits.json'] = { etag: null, sha: r.sha, encrypted: !!pass };
+      } else if (!remLimitsRes.notModified && remLimitsRes.sha) {
+        state.fileEtags['sync/ai-limits.json'] = { etag: remLimitsRes.etag, sha: remLimitsRes.sha, encrypted: remoteLimitsWasEncrypted };
       }
 
+      if (vaultUnlocked && inboxRes.toDelete.length > 0) {
+        await Promise.all(inboxRes.toDelete.map(del =>
+          ghDeleteFile(repo, token, del.path, del.sha, 'Processed inbox item').catch(() => {})
+        ));
+      }
+
+      const hubUiChanged = normHub(mergedHub) !== prevHubNorm;
+      const vaultUiChanged = vaultUnlocked && normVault(mergedVault) !== prevVaultNorm;
+      const limitsUiChanged = limitsUnlocked && normLimits(mergedLimits) !== prevLimitsNorm;
+
+      const keysToSave = ['lastSyncAt', 'syncMeta'];
+      if (state.hubEditGen === startHubGen) {
+        if (hubUiChanged) { state.hubData = mergedHub; state.viewDirty.projects = true; keysToSave.push('hubData'); }
+        if (state.dirtyHub) { state.dirtyHub = false; keysToSave.push('dirty'); }
+      }
       if (vaultUnlocked) {
-        for (const del of inboxRes.toDelete) {
-          await ghDeleteFile(repo, token, del.path, del.sha, 'Processed inbox item').catch(() => {});
+        if (state.vaultEditGen === startVaultGen) {
+          if (vaultUiChanged) { state.vaultData = mergedVault; state.viewDirty.vault = true; keysToSave.push('vaultData'); }
+          if (state.dirtyVault) { state.dirtyVault = false; keysToSave.push('dirty'); }
         }
-      }
-
-      state.hubData = mergedHub;
-      state.dirtyHub = false;
-      if (vaultUnlocked) {
-        state.vaultData = mergedVault;
-        state.dirtyVault = false;
         state.lastSyncError = '';
       } else {
         state.lastSyncError = vaultLockError;
       }
-      if (limitsUnlocked) {
-        state.limitsData = mergedLimits;
-        state.dirtyLimits = false;
+      if (limitsUnlocked && state.limitsEditGen === startLimitsGen) {
+        if (limitsUiChanged) { state.limitsData = mergedLimits; state.viewDirty.limits = true; keysToSave.push('limitsData'); }
+        if (state.dirtyLimits) { state.dirtyLimits = false; keysToSave.push('dirty'); }
       }
+      if (state.pendingUploads.length === 0) keysToSave.push('pendingUploads');
+
       state.lastSyncAt = new Date().toISOString();
       state.lastSyncSummary = !vaultUnlocked
         ? vaultLockError
@@ -1086,10 +1300,15 @@
           ? `Синхронизировано · +${inboxRes.outNotes.length} из Поделиться`
           : (pass ? 'E2E AES-256 · Всё актуально' : 'Всё актуально'));
 
-      await saveLocalCache();
-      // Refresh HEAD ETag/SHA so next 5s poll returns 304 Not Modified cleanly
-      checkRemoteHeadChanged().catch(() => {});
-      renderActiveView();
+      await saveLocalCache([...new Set(keysToSave)]);
+      shouldRefreshHead = true;
+
+      // Only re-render the CURRENTLY VISIBLE tab if ITS data actually changed!
+      const activeChanged =
+        ((state.view === 'projects' || state.view === 'detail') && hubUiChanged) ||
+        (state.view === 'limits' && limitsUiChanged) ||
+        (state.view === 'vault' && vaultUiChanged);
+      if (activeChanged) renderActiveView();
       if (manual) showToast(vaultUnlocked ? 'Синхронизировано' : vaultLockError);
     } catch (err) {
       state.lastSyncError = err && err.message ? err.message : 'Ошибка синхронизации';
@@ -1097,12 +1316,47 @@
     } finally {
       state.syncing = false;
       updateSyncIndicators();
+      // Fixed: refresh HEAD ETag/SHA AFTER state.syncing = false so next poll returns 304 instead of phantom full sync!
+      if (shouldRefreshHead) checkRemoteHeadChanged(true).catch(() => {});
     }
   }
 
-  // Lazy media loader (IndexedDB cache -> GitHub private raw fetch -> AES-256 decrypt if vault -> ObjectURL)
-  async function loadMediaObjectUrl(remotePath) {
-    if (state.blobUrls.has(remotePath)) return state.blobUrls.get(remotePath);
+  function setBlobUrlLru(remotePath, url) {
+    if (state.blobUrls.has(remotePath)) state.blobUrls.delete(remotePath);
+    state.blobUrls.set(remotePath, url);
+    if (state.blobUrls.size > 20) {
+      const oldestKey = state.blobUrls.keys().next().value;
+      const oldestUrl = state.blobUrls.get(oldestKey);
+      state.blobUrls.delete(oldestKey);
+      if (oldestUrl) { try { URL.revokeObjectURL(oldestUrl); } catch { } }
+    }
+  }
+
+  async function createThumbBlob(srcBlob, maxDim = 240) {
+    try {
+      if (typeof createImageBitmap === 'function') {
+        const bmp = await createImageBitmap(srcBlob);
+        let { width, height } = bmp;
+        const ratio = Math.min(1, maxDim / Math.max(width, height));
+        width = Math.max(1, Math.round(width * ratio));
+        height = Math.max(1, Math.round(height * ratio));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').drawImage(bmp, 0, 0, width, height);
+        bmp.close?.();
+        return await new Promise(resolve => {
+          canvas.toBlob(b => {
+            canvas.width = 0; canvas.height = 0;
+            resolve(b || srcBlob);
+          }, 'image/jpeg', 0.78);
+        });
+      }
+    } catch { }
+    return srcBlob;
+  }
+
+  async function loadMediaBlob(remotePath) {
     let blob = await DB.get('media', remotePath);
     if (!blob && state.syncConfig && navigator.onLine) {
       let rawBlob = await ghGetRawBlob(state.syncConfig.repo, state.syncConfig.token, remotePath);
@@ -1123,15 +1377,72 @@
         await DB.set('media', remotePath, blob);
       }
     }
-    if (!blob) return null;
-    const url = URL.createObjectURL(blob);
-    state.blobUrls.set(remotePath, url);
-    return url;
+    return blob || null;
+  }
+
+  // Full-res / video loader (used ONLY in Lightbox!) with inflight dedup + LRU cleanup
+  async function loadMediaObjectUrl(remotePath) {
+    if (state.blobUrls.has(remotePath)) return state.blobUrls.get(remotePath);
+    if (state.inflightMedia.has(remotePath)) return state.inflightMedia.get(remotePath);
+    const p = (async () => {
+      const blob = await loadMediaBlob(remotePath);
+      if (!blob) return null;
+      const url = URL.createObjectURL(blob);
+      setBlobUrlLru(remotePath, url);
+      return url;
+    })();
+    state.inflightMedia.set(remotePath, p);
+    try { return await p; } finally { state.inflightMedia.delete(remotePath); }
+  }
+
+  // Lightweight 240px thumbnail loader (35x less RAM & instant GPU decode during 120Hz scroll!)
+  async function loadThumbObjectUrl(remotePath) {
+    if (state.thumbUrls.has(remotePath)) return state.thumbUrls.get(remotePath);
+    if (state.inflightThumbs.has(remotePath)) return state.inflightThumbs.get(remotePath);
+    const p = (async () => {
+      const thumbKey = 'thumb:' + remotePath;
+      let tBlob = await DB.get('media', thumbKey);
+      if (!tBlob) {
+        const fullBlob = await loadMediaBlob(remotePath);
+        if (!fullBlob) return null;
+        tBlob = await createThumbBlob(fullBlob, 240);
+        DB.set('media', thumbKey, tBlob).catch(() => {});
+      }
+      const url = URL.createObjectURL(tBlob);
+      state.thumbUrls.set(remotePath, url);
+      return url;
+    })();
+    state.inflightThumbs.set(remotePath, p);
+    try { return await p; } finally { state.inflightThumbs.delete(remotePath); }
   }
 
   async function compressImageFile(file) {
     if (file.type === 'image/gif') {
       return { blob: file, ext: '.gif' };
+    }
+    // Off-main-thread decode & resize on iOS 18+ Safari (avoids 195MB full 48MP RGBA spike!)
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bmp = await createImageBitmap(file);
+        const maxDim = 1600;
+        let { width, height } = bmp;
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height);
+          width = Math.round(width * ratio);
+          height = Math.round(height * ratio);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').drawImage(bmp, 0, 0, width, height);
+        bmp.close?.();
+        return await new Promise(resolve => {
+          canvas.toBlob(b => {
+            canvas.width = 0; canvas.height = 0;
+            resolve({ blob: b || file, ext: '.jpg' });
+          }, 'image/jpeg', 0.84);
+        });
+      } catch { }
     }
     return new Promise(resolve => {
       const img = new Image();
@@ -1150,9 +1461,9 @@
           canvas.height = height;
           canvas.getContext('2d').drawImage(img, 0, 0, width, height);
           canvas.toBlob(b => {
+            canvas.width = 0; canvas.height = 0;
             URL.revokeObjectURL(srcUrl);
-            if (b) resolve({ blob: b, ext: '.jpg' });
-            else resolve({ blob: file, ext: '.jpg' });
+            resolve({ blob: b || file, ext: '.jpg' });
           }, 'image/jpeg', 0.84);
         } catch {
           URL.revokeObjectURL(srcUrl);
@@ -1167,7 +1478,7 @@
     });
   }
 
-  async function stageMediaFile(file, scope, projSlug = 'general') {
+  async function stageMediaFile(file, scope, projSlug = 'general', batchMode = false) {
     const isVid = (file.type && file.type.startsWith('video/')) || isVideoPath(file.name);
     let blob = file;
     let ext = '.jpg';
@@ -1196,18 +1507,37 @@
       remotePath = `media/attachments/${relPath}`;
     }
 
-    await DB.set('media', remotePath, blob);
-    const objUrl = URL.createObjectURL(blob);
-    state.blobUrls.set(remotePath, objUrl);
+    if (isVid) {
+      await DB.set('media', remotePath, blob);
+    } else {
+      const tBlob = await createThumbBlob(blob, 240);
+      await DB.setMany('media', [[remotePath, blob], ['thumb:' + remotePath, tBlob]]);
+      state.thumbUrls.set(remotePath, URL.createObjectURL(tBlob));
+    }
+    setBlobUrlLru(remotePath, URL.createObjectURL(blob));
     state.pendingUploads.push({ remotePath });
-    await saveLocalCache();
-    scheduleSync(800);
+    if (!batchMode) {
+      scheduleSaveCache(['pendingUploads'], 100);
+      scheduleSync(800);
+    }
     return relPath;
   }
 
   // =========================================================
-  // 6. Media Thumbnails & Lightbox (Photo + Video)
+  // 6. Media Thumbnails (IntersectionObserver + 240px Thumbs) & Lightbox
   // =========================================================
+  const thumbObserver = typeof IntersectionObserver !== 'undefined'
+    ? new IntersectionObserver(entries => {
+        for (const ent of entries) {
+          if (!ent.isIntersecting) continue;
+          const wrap = ent.target;
+          thumbObserver.unobserve(wrap);
+          const fn = wrap._loadThumb;
+          if (fn) { wrap._loadThumb = null; fn(); }
+        }
+      }, { root: $('mainScroll'), rootMargin: '260px 0px' })
+    : null;
+
   function openLightbox(remotePath, isVid) {
     const imgEl = $('lightboxImg');
     const vidEl = $('lightboxVideo');
@@ -1249,33 +1579,51 @@
     const wrap = document.createElement('div');
     wrap.className = 'thumb-item';
 
-    const ph = document.createElement('div');
-    ph.className = 'thumb-placeholder';
-    ph.textContent = isVid ? 'VIDEO' : '...';
-    wrap.appendChild(ph);
-
-    loadMediaObjectUrl(remotePath).then(url => {
-      if (!url || !wrap.isConnected) return;
-      ph.remove();
-      if (isVid) {
-        const v = document.createElement('video');
-        v.src = url;
-        v.muted = true;
-        v.playsInline = true;
-        v.preload = 'metadata';
-        v.addEventListener('click', () => openLightbox(remotePath, true));
-        wrap.insertBefore(v, wrap.firstChild);
-        const play = document.createElement('span');
-        play.className = 'thumb-play';
-        play.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
-        wrap.appendChild(play);
-      } else {
+    if (isVid) {
+      // Static crisp video tile (no live <video> CoreMedia decoders eating RAM during scroll; opens player in Lightbox)
+      const ph = document.createElement('div');
+      ph.className = 'thumb-placeholder';
+      ph.style.cursor = 'pointer';
+      ph.addEventListener('click', () => openLightbox(remotePath, true));
+      wrap.appendChild(ph);
+      const play = document.createElement('span');
+      play.className = 'thumb-play';
+      play.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+      wrap.appendChild(play);
+    } else {
+      const mountImg = url => {
+        if (!url || !wrap.isConnected) return;
+        const oldPh = wrap.querySelector('.thumb-placeholder');
+        if (oldPh) oldPh.remove();
         const img = document.createElement('img');
+        img.decoding = 'async';
+        img.loading = 'lazy';
         img.src = url;
         img.addEventListener('click', () => openLightbox(remotePath, false));
         wrap.insertBefore(img, wrap.firstChild);
+      };
+
+      const cachedUrl = state.thumbUrls.get(remotePath) || state.blobUrls.get(remotePath);
+      if (cachedUrl) {
+        const img = document.createElement('img');
+        img.decoding = 'async';
+        img.src = cachedUrl;
+        img.addEventListener('click', () => openLightbox(remotePath, false));
+        wrap.appendChild(img);
+      } else {
+        const ph = document.createElement('div');
+        ph.className = 'thumb-placeholder';
+        ph.textContent = '...';
+        wrap.appendChild(ph);
+        const startLoad = () => loadThumbObjectUrl(remotePath).then(mountImg);
+        if (thumbObserver) {
+          wrap._loadThumb = startLoad;
+          thumbObserver.observe(wrap);
+        } else {
+          startLoad();
+        }
       }
-    });
+    }
 
     if (onDelete) {
       const del = document.createElement('button');
@@ -1289,9 +1637,15 @@
   }
 
   // =========================================================
-  // 7. Navigation & Rendering
+  // 7. Navigation & Rendering (Lazy Per-Tab + Scroll Memory)
   // =========================================================
-  function setView(v) {
+  function setView(v, force = false) {
+    if (!force && state.view === v) return;
+    const scroller = $('mainScroll');
+    if (scroller && state.view) {
+      state.viewScrollTop[state.view] = scroller.scrollTop;
+    }
+
     state.view = v;
     $('viewProjects').classList.toggle('hidden', v !== 'projects');
     $('viewDetail').classList.toggle('hidden', v !== 'detail');
@@ -1316,36 +1670,54 @@
       b.classList.toggle('active', b.dataset.view === navView);
     });
 
-    if (v === 'limits') startLimitsTicker();
-    else stopLimitsTicker();
+    // Lazy render ONLY when entering a dirty tab (unchanged tab switch = <1ms!)
+    if (v === 'projects' && state.viewDirty.projects) renderProjectsList();
+    else if (v === 'limits' && state.viewDirty.limits) renderLimits();
+    else if (v === 'vault' && state.viewDirty.vault) renderVault();
+    else if (v === 'sync') updateSyncIndicators(true);
 
-    $('mainScroll').scrollTop = 0;
+    if (v === 'limits') {
+      tickLimitsInPlace();
+      startLimitsTicker();
+    } else {
+      stopLimitsTicker();
+    }
+
+    playSignatureForView(v);
+
+    if (scroller) {
+      scroller.scrollTop = v === 'detail' ? 0 : (state.viewScrollTop[v] || 0);
+    }
   }
 
   function getSelectedProject() {
     return (state.hubData.projects || []).find(p => p.id === state.selectedId) || null;
   }
 
-  function markHubDirty(proj = null) {
+  function markHubDirty(proj = null, debounceMs = 280) {
     const now = new Date().toISOString();
     if (proj) proj.updatedAt = now;
     state.hubData.updatedAt = now;
     state.dirtyHub = true;
-    saveLocalCache();
+    state.hubEditGen++;
+    state.viewDirty.projects = true;
+    scheduleSaveCache(['hubData', 'dirty'], debounceMs);
     scheduleSync();
   }
 
-  function markVaultDirty() {
+  function markVaultDirty(debounceMs = 280) {
     state.vaultData.updatedAt = new Date().toISOString();
     state.dirtyVault = true;
-    saveLocalCache();
+    state.vaultEditGen++;
+    scheduleSaveCache(['vaultData', 'dirty'], debounceMs);
     scheduleSync();
   }
 
-  function markLimitsDirty() {
+  function markLimitsDirty(debounceMs = 150) {
     state.limitsData.updatedAt = new Date().toISOString();
     state.dirtyLimits = true;
-    saveLocalCache();
+    state.limitsEditGen++;
+    scheduleSaveCache(['limitsData', 'dirty'], debounceMs);
     scheduleSync();
   }
 
@@ -1536,8 +1908,10 @@
     }
 
     acc.observed = now;
-    markLimitsDirty();
-    renderLimits();
+    markLimitsDirty(120);
+    // Granular in-place update (zero DOM rebuild, preserves smooth GPU scaleX bar transition!)
+    tickLimitsInPlace();
+    startLimitsTicker();
   }
 
   function buildLimitWinEl(acc, weekly, nowSec, blockedByWeek) {
@@ -1558,7 +1932,6 @@
     tag.textContent = (win && win.label) ? win.label : (weekly ? '7д' : '5ч');
     const pct = document.createElement('span');
     pct.className = 'limit-win-pct' + (st.pctCls ? ' ' + st.pctCls : '');
-    pct.dataset.role = 'pct';
     pct.textContent = st.pctText;
     left.append(tag, pct);
 
@@ -1566,11 +1939,9 @@
     right.className = 'limit-win-right';
     const cd = document.createElement('span');
     cd.className = 'limit-win-cd' + (st.cdCls ? ' ' + st.cdCls : '');
-    cd.dataset.role = 'cd';
     cd.textContent = st.cdText;
     const dt = document.createElement('span');
     dt.className = 'limit-win-date';
-    dt.dataset.role = 'date';
     dt.textContent = st.dateText;
     right.append(cd, dt);
     top.append(left, right);
@@ -1581,8 +1952,7 @@
     track.className = 'limit-bar-track';
     const fill = document.createElement('div');
     fill.className = 'limit-bar-fill' + (st.barCls ? ' ' + st.barCls : '');
-    fill.dataset.role = 'bar';
-    fill.style.width = st.barPct + '%';
+    fill.style.transform = `scaleX(${(st.barPct / 100).toFixed(3)})`;
     track.appendChild(fill);
     bottom.appendChild(track);
 
@@ -1601,49 +1971,68 @@
       bottom.appendChild(acts);
     }
 
+    row._refs = { pct, cd, dt, fill, lastPct: st.pctText, lastPctCls: st.pctCls, lastCd: st.cdText, lastCdCls: st.cdCls, lastDt: st.dateText, lastBar: st.barPct, lastBarCls: st.barCls };
     row.append(top, bottom);
     return row;
   }
 
+  function hasSubHourLimitTimer(nowSec) {
+    for (const acc of (state.limitsData.accounts || [])) {
+      const fRst = Number(acc.five?.reset) || 0;
+      const wRst = Number(acc.week?.reset) || 0;
+      if (fRst > nowSec && (fRst - nowSec) < 3600) return true;
+      if (wRst > nowSec && (wRst - nowSec) < 3600) return true;
+    }
+    return false;
+  }
+
   function tickLimitsInPlace() {
-    if (state.view !== 'limits') return;
+    if (state.view !== 'limits' || document.visibilityState !== 'visible') return;
     const listEl = $('limitsList');
     if (!listEl) return;
     const accMap = new Map((state.limitsData.accounts || []).map(a => [a.id, a]));
     const nowSec = Math.floor(Date.now() / 1000);
-    listEl.querySelectorAll('.limit-win').forEach(row => {
+    const rows = listEl.querySelectorAll('.limit-win');
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
       const acc = accMap.get(row.dataset.accId);
-      if (!acc) return;
+      const r = row._refs;
+      if (!acc || !r) continue;
       const weekly = row.dataset.winKey === 'week';
       const weekRem = Number.isFinite(acc.week?.remaining) ? acc.week.remaining : 100;
       const weekRst = Number(acc.week?.reset) || 0;
       const weekBlocked = !weekly && weekRem <= 0.5 && (weekRst === 0 || weekRst > nowSec);
       const st = computeLimitWinState(weekly ? acc.week : acc.five, nowSec, weekBlocked);
 
-      const pctEl = row.querySelector('[data-role="pct"]');
-      const cdEl = row.querySelector('[data-role="cd"]');
-      const dtEl = row.querySelector('[data-role="date"]');
-      const barEl = row.querySelector('[data-role="bar"]');
-      if (pctEl) { pctEl.textContent = st.pctText; pctEl.className = 'limit-win-pct' + (st.pctCls ? ' ' + st.pctCls : ''); }
-      if (cdEl) { cdEl.textContent = st.cdText; cdEl.className = 'limit-win-cd' + (st.cdCls ? ' ' + st.cdCls : ''); }
-      if (dtEl) dtEl.textContent = st.dateText;
-      if (barEl) { barEl.style.width = st.barPct + '%'; barEl.className = 'limit-bar-fill' + (st.barCls ? ' ' + st.barCls : ''); }
-    });
+      if (st.pctText !== r.lastPct) { r.pct.textContent = st.pctText; r.lastPct = st.pctText; }
+      if (st.pctCls !== r.lastPctCls) { r.pct.className = 'limit-win-pct' + (st.pctCls ? ' ' + st.pctCls : ''); r.lastPctCls = st.pctCls; }
+      if (st.cdText !== r.lastCd) { r.cd.textContent = st.cdText; r.lastCd = st.cdText; }
+      if (st.cdCls !== r.lastCdCls) { r.cd.className = 'limit-win-cd' + (st.cdCls ? ' ' + st.cdCls : ''); r.lastCdCls = st.cdCls; }
+      if (st.dateText !== r.lastDt) { r.dt.textContent = st.dateText; r.lastDt = st.dateText; }
+      if (st.barPct !== r.lastBar) { r.fill.style.transform = `scaleX(${(st.barPct / 100).toFixed(3)})`; r.lastBar = st.barPct; }
+      if (st.barCls !== r.lastBarCls) { r.fill.className = 'limit-bar-fill' + (st.barCls ? ' ' + st.barCls : ''); r.lastBarCls = st.barCls; }
+    }
   }
 
   function startLimitsTicker() {
-    if (state.limitsTicker) return;
-    state.limitsTicker = setInterval(tickLimitsInPlace, 1000);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const wantMs = hasSubHourLimitTimer(nowSec) ? 1000 : 10000;
+    if (state.limitsTicker && state.limitsTickerMs === wantMs) return;
+    stopLimitsTicker();
+    state.limitsTickerMs = wantMs;
+    state.limitsTicker = setInterval(tickLimitsInPlace, wantMs);
   }
 
   function stopLimitsTicker() {
     if (state.limitsTicker) {
       clearInterval(state.limitsTicker);
       state.limitsTicker = null;
+      state.limitsTickerMs = 0;
     }
   }
 
   function renderLimits() {
+    state.viewDirty.limits = false;
     const listEl = $('limitsList');
     const syncTag = $('limitsSyncTag');
     if (!listEl) return;
@@ -1666,6 +2055,7 @@
     }
 
     const nowSec = Math.floor(Date.now() / 1000);
+    const frag = document.createDocumentFragment();
     for (const acc of accounts) {
       const ico = getLimitIcon(acc.icon);
       const card = document.createElement('div');
@@ -1728,17 +2118,30 @@
       );
 
       card.append(head, wins);
-      listEl.appendChild(card);
+      frag.appendChild(card);
     }
+    listEl.appendChild(frag);
+    if (state.view === 'limits') startLimitsTicker();
   }
 
   function renderLimitIconPicker() {
     const picker = $('limIconPicker');
     if (!picker) return;
+    if (picker.childElementCount === LIMIT_ICONS.length) {
+      for (const b of picker.children) {
+        const active = b.dataset.iconId === limSelectedIcon;
+        b.classList.toggle('active', active);
+        b.style.color = active ? (b.dataset.iconColor || '') : '';
+      }
+      return;
+    }
     picker.innerHTML = '';
+    const frag = document.createDocumentFragment();
     for (const ic of LIMIT_ICONS) {
       const b = document.createElement('button');
       b.type = 'button';
+      b.dataset.iconId = ic.id;
+      b.dataset.iconColor = ic.color;
       b.className = 'limit-icon-opt' + (limSelectedIcon === ic.id ? ' active' : '');
       if (limSelectedIcon === ic.id) b.style.color = ic.color;
       b.innerHTML = `${ic.svg}<span>${ic.short}</span>`;
@@ -1751,8 +2154,9 @@
         }
         renderLimitIconPicker();
       });
-      picker.appendChild(b);
+      frag.appendChild(b);
     }
+    picker.appendChild(frag);
   }
 
   function openLimitModal(acc) {
@@ -1836,9 +2240,25 @@
   }
 
   function renderProjectsList() {
+    state.viewDirty.projects = false;
     const projs = state.hubData.projects || [];
-    const progCount = projs.filter(p => (p.category || 'programs') !== 'extensions').length;
-    const extCount = projs.filter(p => p.category === 'extensions').length;
+    let progCount = 0;
+    let extCount = 0;
+    const q = state.projSearch.trim().toLowerCase();
+    const list = [];
+
+    for (const p of projs) {
+      const cat = p.category === 'extensions' ? 'extensions' : 'programs';
+      if (cat === 'extensions') extCount++;
+      else progCount++;
+      if (cat !== state.category) continue;
+      if (q && !(p.name || '').toLowerCase().includes(q) && !(p.lastChanges || '').toLowerCase().includes(q)) continue;
+      let oi = 0, ob = 0;
+      if (p.ideas) for (const it of p.ideas) if (it.status !== 'done') oi++;
+      if (p.bugs) for (const bg of p.bugs) if (bg.status !== 'done') ob++;
+      list.push({ p, oi, ob, ts: p.lastDevAt ? (Date.parse(p.lastDevAt) || 0) : 0 });
+    }
+
     $('countPrograms').textContent = String(progCount);
     $('countExtensions').textContent = String(extCount);
 
@@ -1847,23 +2267,12 @@
       b.setAttribute('aria-selected', b.dataset.cat === state.category ? 'true' : 'false');
     });
 
-    const q = state.projSearch.trim().toLowerCase();
-    let list = projs.filter(p => {
-      const cat = p.category === 'extensions' ? 'extensions' : 'programs';
-      if (cat !== state.category) return false;
-      if (!q) return true;
-      return (p.name || '').toLowerCase().includes(q) || (p.lastChanges || '').toLowerCase().includes(q);
-    });
-
-    const openIdeasCnt = p => (p.ideas || []).filter(i => i.status !== 'done').length;
-    const openBugsCnt = p => (p.bugs || []).filter(b => b.status !== 'done').length;
-
     if (state.sortBy === 'name') {
-      list.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ru'));
+      list.sort((a, b) => (a.p.name || '').localeCompare(b.p.name || '', 'ru'));
     } else if (state.sortBy === 'ideas') {
-      list.sort((a, b) => (openIdeasCnt(b) + openBugsCnt(b)) - (openIdeasCnt(a) + openBugsCnt(a)) || cmpIso(b.lastDevAt, a.lastDevAt));
+      list.sort((a, b) => (b.oi + b.ob) - (a.oi + a.ob) || (b.ts - a.ts));
     } else {
-      list.sort((a, b) => cmpIso(b.lastDevAt, a.lastDevAt));
+      list.sort((a, b) => b.ts - a.ts);
     }
 
     const container = $('projectList');
@@ -1881,7 +2290,8 @@
       return;
     }
 
-    for (const p of list) {
+    const frag = document.createDocumentFragment();
+    for (const { p, oi, ob } of list) {
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'proj-row';
@@ -1909,8 +2319,6 @@
 
       const badges = document.createElement('div');
       badges.className = 'proj-badges';
-      const oi = openIdeasCnt(p);
-      const ob = openBugsCnt(p);
       if (oi > 0) {
         const b = document.createElement('span');
         b.className = 'mini-badge ideas';
@@ -1932,14 +2340,18 @@
         setView('detail');
         renderDetail();
       });
-      container.appendChild(row);
+      frag.appendChild(row);
     }
+    container.appendChild(frag);
   }
 
   function renderTaskList(ulEl, countEl, items, kind, proj) {
     ulEl.innerHTML = '';
-    const done = items.filter(t => t.status === 'done').length;
-    countEl.textContent = `${done}/${items.length}`;
+    const updateCounter = () => {
+      const d = items.filter(t => t.status === 'done').length;
+      countEl.textContent = `${d}/${items.length}`;
+    };
+    updateCounter();
 
     if (items.length === 0) {
       const empty = document.createElement('div');
@@ -1949,6 +2361,7 @@
       return;
     }
 
+    const frag = document.createDocumentFragment();
     for (const task of items) {
       const li = document.createElement('li');
       li.className = `task-li ${task.status || 'pending'}`;
@@ -1963,20 +2376,21 @@
       chk.addEventListener('click', () => {
         task.status = nextTaskStatus(task.status || 'pending');
         task.updatedAt = new Date().toISOString();
-        markHubDirty(proj);
-        renderDetail();
+        li.className = `task-li ${task.status}`;
+        chk.innerHTML = createTaskSvg(task.status, kind);
+        updateCounter();
+        markHubDirty(proj, 120);
       });
 
       const txt = document.createElement('div');
       txt.className = 'task-text';
-      txt.contentEditable = 'true';
       txt.textContent = task.text || '';
-      txt.addEventListener('blur', () => {
+      enableLazyEditable(txt, () => {
         const v = txt.textContent.trim();
         if (v && v !== task.text) {
           task.text = v;
           task.updatedAt = new Date().toISOString();
-          markHubDirty(proj);
+          markHubDirty(proj, 150);
         }
       });
 
@@ -2004,8 +2418,10 @@
           arr.splice(idx, 1);
           state.hubData.deletedTaskIds = state.hubData.deletedTaskIds || [];
           state.hubData.deletedTaskIds.push(task.id);
-          markHubDirty(proj);
-          renderDetail();
+          li.remove();
+          updateCounter();
+          if (arr.length === 0) renderTaskList(ulEl, countEl, arr, kind, proj);
+          markHubDirty(proj, 120);
         }
       });
 
@@ -2020,15 +2436,16 @@
           thumbs.appendChild(buildThumb(rel, 'project', () => {
             task.images.splice(i, 1);
             task.updatedAt = new Date().toISOString();
-            markHubDirty(proj);
-            renderDetail();
+            markHubDirty(proj, 120);
+            renderTaskList(ulEl, countEl, items, kind, proj);
           }));
         });
         li.appendChild(thumbs);
       }
 
-      ulEl.appendChild(li);
+      frag.appendChild(li);
     }
+    ulEl.appendChild(frag);
   }
 
   function renderDraftTaskThumbs(kind) {
@@ -2054,10 +2471,8 @@
     $('detailLastDev').textContent = formatDateRu(p.lastDevAt);
     if (document.activeElement !== $('detailChanges')) $('detailChanges').value = p.lastChanges || '';
     if (document.activeElement !== $('detailComments')) $('detailComments').value = p.privateComments || '';
-    requestAnimationFrame(() => {
-      autoSizeTextarea($('detailChanges'));
-      autoSizeTextarea($('detailComments'));
-    });
+    autoSizeTextarea($('detailChanges'));
+    autoSizeTextarea($('detailComments'));
 
     document.querySelectorAll('#stagePicker .stage-chip').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.stage === p.stage);
@@ -2110,26 +2525,32 @@
     });
   }
 
-  function renderVault() {
+  function renderVaultCatBar() {
     const cats = state.vaultData.categories && state.vaultData.categories.length
       ? state.vaultData.categories
       : (state.vaultData.categories = [...DEFAULT_CATS]);
-    const notes = state.vaultData.notes || (state.vaultData.notes = []);
-
-    // Filter bar + "+ Раздел" input
     const bar = $('vaultCatsBar');
     bar.innerHTML = '';
+    const frag = document.createDocumentFragment();
     for (const c of ['Все', ...cats]) {
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.dataset.cat = c;
       btn.className = 'vault-cat-chip' + (state.vaultActiveCat === c ? ' active' : '');
       btn.textContent = c;
       btn.addEventListener('click', () => {
+        if (state.vaultActiveCat === c) return;
         state.vaultActiveCat = c;
-        if (c !== 'Все') state.vaultComposerCat = c;
-        renderVault();
+        for (const el of bar.querySelectorAll('.vault-cat-chip')) {
+          el.classList.toggle('active', el.dataset.cat === c);
+        }
+        if (c !== 'Все') {
+          state.vaultComposerCat = c;
+          syncVaultComposerCatActive();
+        }
+        filterVaultCardsInPlace();
       });
-      bar.appendChild(btn);
+      frag.appendChild(btn);
     }
     const addCatIn = document.createElement('input');
     addCatIn.type = 'text';
@@ -2144,192 +2565,262 @@
           cats.push(v);
           state.vaultActiveCat = v;
           state.vaultComposerCat = v;
-          markVaultDirty();
-          renderVault();
+          markVaultDirty(120);
+          renderVaultCatBar();
+          renderVaultComposerCats();
+          filterVaultCardsInPlace();
           showToast(`Раздел «${v}» добавлен`);
         }
       }
     });
-    bar.appendChild(addCatIn);
+    frag.appendChild(addCatIn);
+    bar.appendChild(frag);
+  }
 
-    // Composer category chips
+  function syncVaultComposerCatActive() {
+    const cc = $('vaultComposerCats');
+    if (!cc) return;
+    for (const b of cc.children) {
+      b.classList.toggle('active', b.dataset.cat === state.vaultComposerCat);
+    }
+  }
+
+  function renderVaultComposerCats() {
+    const cats = state.vaultData.categories && state.vaultData.categories.length
+      ? state.vaultData.categories
+      : (state.vaultData.categories = [...DEFAULT_CATS]);
     const cc = $('vaultComposerCats');
     cc.innerHTML = '';
     if (!cats.includes(state.vaultComposerCat)) state.vaultComposerCat = cats[0] || 'Разное';
+    const frag = document.createDocumentFragment();
     for (const c of cats) {
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.dataset.cat = c;
       btn.className = 'vault-composer-cat' + (state.vaultComposerCat === c ? ' active' : '');
       btn.textContent = c;
-      btn.addEventListener('click', () => { state.vaultComposerCat = c; renderVault(); });
-      cc.appendChild(btn);
+      btn.addEventListener('click', () => {
+        state.vaultComposerCat = c;
+        syncVaultComposerCatActive();
+      });
+      frag.appendChild(btn);
     }
+    cc.appendChild(frag);
+  }
 
-    renderVaultDraftThumbs();
+  function buildVaultCard(note, cats) {
+    const card = document.createElement('div');
+    card.className = 'vault-card';
+    card.dataset.noteId = note.id;
+    const syncCardSearchMeta = () => {
+      card.dataset.cat = note.category || 'Разное';
+      card.dataset.search = `${note.title || ''}\n${note.content || ''}\n${note.url || ''}`.toLowerCase();
+    };
+    syncCardSearchMeta();
 
-    const q = state.vaultSearch.trim().toLowerCase();
-    const list = notes.filter(n => {
-      if (state.vaultActiveCat !== 'Все' && (n.category || 'Разное') !== state.vaultActiveCat) return false;
-      if (!q) return true;
-      return (n.title || '').toLowerCase().includes(q)
-        || (n.content || '').toLowerCase().includes(q)
-        || (n.url || '').toLowerCase().includes(q);
-    });
+    const safeHref = normalizeUrl(note.url);
+    const titleIsDirectLink = !!(safeHref && (!note.title || note.title.trim() === safeHref));
 
-    const grid = $('vaultGrid');
-    grid.innerHTML = '';
-    if (list.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'task-empty';
-      empty.style.textAlign = 'center';
-      empty.style.padding = '24px 8px';
-      empty.textContent = q ? 'Ничего не найдено' : 'Пока пусто — добавь ссылку, заметку, фото или видео выше';
-      grid.appendChild(empty);
-      return;
-    }
+    const head = document.createElement('div');
+    head.className = 'vault-card-head';
 
-    for (const note of list) {
-      const card = document.createElement('div');
-      card.className = 'vault-card';
-
-      const head = document.createElement('div');
-      head.className = 'vault-card-head';
+    if (titleIsDirectLink) {
+      const aTitle = document.createElement('a');
+      aTitle.className = 'vault-card-title is-link';
+      aTitle.href = safeHref;
+      aTitle.target = '_blank';
+      aTitle.rel = 'noopener noreferrer';
+      aTitle.textContent = safeHref;
+      head.appendChild(aTitle);
+    } else {
       const title = document.createElement('div');
       title.className = 'vault-card-title';
-      title.contentEditable = 'true';
       title.textContent = note.title || 'Без названия';
-      title.addEventListener('blur', () => {
+      enableLazyEditable(title, () => {
         const v = title.textContent.trim();
         if (v && v !== note.title) {
           note.title = v;
           note.updatedAt = new Date().toISOString();
-          markVaultDirty();
+          syncCardSearchMeta();
+          markVaultDirty(150);
         }
       });
+      head.appendChild(title);
+    }
 
-      const catName = note.category || 'Разное';
+    const tag = document.createElement('button');
+    tag.type = 'button';
+    tag.className = 'vault-card-tag';
+    const paintTag = catName => {
       const col = getCategoryColor(catName);
-      const tag = document.createElement('button');
-      tag.type = 'button';
-      tag.className = 'vault-card-tag';
       tag.style.color = col.fg;
       tag.style.background = col.bg;
       tag.style.borderColor = col.bd;
       tag.textContent = catName;
-      tag.addEventListener('click', () => {
-        const curIdx = cats.indexOf(catName);
-        note.category = cats[(curIdx + 1) % cats.length];
-        note.updatedAt = new Date().toISOString();
-        markVaultDirty();
-        renderVault();
-      });
-      head.append(title, tag);
-      card.appendChild(head);
+    };
+    paintTag(note.category || 'Разное');
+    tag.addEventListener('click', () => {
+      const curCats = state.vaultData.categories || DEFAULT_CATS;
+      const curIdx = curCats.indexOf(note.category || 'Разное');
+      note.category = curCats[(curIdx + 1) % curCats.length];
+      note.updatedAt = new Date().toISOString();
+      paintTag(note.category);
+      syncCardSearchMeta();
+      markVaultDirty(120);
+      filterVaultCardsInPlace();
+    });
+    head.appendChild(tag);
+    card.appendChild(head);
 
-      const safeHref = normalizeUrl(note.url);
-      if (safeHref) {
-        const a = document.createElement('a');
-        a.className = 'vault-card-url';
-        a.href = safeHref;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        a.textContent = safeHref;
-        card.appendChild(a);
-      }
+    if (safeHref && !titleIsDirectLink) {
+      const a = document.createElement('a');
+      a.className = 'vault-card-url';
+      a.href = safeHref;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = safeHref;
+      card.appendChild(a);
+    }
 
-      if ((note.content || '').trim()) {
-        const body = document.createElement('div');
-        body.className = 'vault-card-body';
-        body.contentEditable = 'true';
-        body.textContent = note.content;
-        body.addEventListener('blur', () => {
-          if (body.textContent !== note.content) {
-            note.content = body.textContent;
-            note.updatedAt = new Date().toISOString();
-            markVaultDirty();
-          }
-        });
-        card.appendChild(body);
-      }
-
-      if (note.images && note.images.length > 0) {
-        const thumbs = document.createElement('div');
-        thumbs.className = 'media-thumbs';
-        note.images.forEach((rel, i) => {
-          thumbs.appendChild(buildThumb(rel, 'vault', () => {
-            note.images.splice(i, 1);
-            note.updatedAt = new Date().toISOString();
-            markVaultDirty();
-            renderVault();
-          }));
-        });
-        card.appendChild(thumbs);
-      }
-
-      const foot = document.createElement('div');
-      foot.className = 'vault-card-foot';
-      const dt = document.createElement('span');
-      dt.className = 'vault-card-date';
-      dt.textContent = formatDateRu(note.createdAt);
-
-      const acts = document.createElement('div');
-      acts.className = 'vault-card-acts';
-
-      const mediaBtn = document.createElement('button');
-      mediaBtn.type = 'button';
-      mediaBtn.className = 'action-chip xs';
-      mediaBtn.textContent = '+ Медиа';
-      mediaBtn.addEventListener('click', () => {
-        state.pendingVaultMediaTarget = note.id;
-        $('vaultMediaPicker').value = '';
-        $('vaultMediaPicker').click();
-      });
-
-      const cpBtn = document.createElement('button');
-      cpBtn.type = 'button';
-      cpBtn.className = 'action-chip xs';
-      cpBtn.textContent = 'Коп.';
-      cpBtn.addEventListener('click', () => {
-        const txt = [note.title, note.url, note.content].filter(Boolean).join('\n');
-        navigator.clipboard?.writeText(txt);
-        showToast('Скопировано');
-      });
-
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'action-chip xs danger';
-      delBtn.textContent = '×';
-      delBtn.addEventListener('click', () => {
-        const idx = state.vaultData.notes.findIndex(x => x.id === note.id);
-        if (idx >= 0) {
-          state.vaultData.notes.splice(idx, 1);
-          state.vaultData.deletedNoteIds = state.vaultData.deletedNoteIds || [];
-          state.vaultData.deletedNoteIds.push(note.id);
-          markVaultDirty();
-          renderVault();
+    if ((note.content || '').trim()) {
+      const body = document.createElement('div');
+      body.className = 'vault-card-body';
+      body.textContent = note.content;
+      enableLazyEditable(body, () => {
+        if (body.textContent !== note.content) {
+          note.content = body.textContent;
+          note.updatedAt = new Date().toISOString();
+          syncCardSearchMeta();
+          markVaultDirty(150);
         }
       });
+      card.appendChild(body);
+    }
 
-      acts.append(mediaBtn, cpBtn, delBtn);
-      foot.append(dt, acts);
-      card.appendChild(foot);
-      grid.appendChild(card);
+    if (note.images && note.images.length > 0) {
+      const thumbs = document.createElement('div');
+      thumbs.className = 'media-thumbs';
+      note.images.forEach((rel, i) => {
+        thumbs.appendChild(buildThumb(rel, 'vault', () => {
+          note.images.splice(i, 1);
+          note.updatedAt = new Date().toISOString();
+          markVaultDirty(120);
+          renderVaultGrid();
+        }));
+      });
+      card.appendChild(thumbs);
+    }
+
+    const foot = document.createElement('div');
+    foot.className = 'vault-card-foot';
+    const dt = document.createElement('span');
+    dt.className = 'vault-card-date';
+    dt.textContent = formatDateRu(note.createdAt);
+
+    const acts = document.createElement('div');
+    acts.className = 'vault-card-acts';
+
+    const mediaBtn = document.createElement('button');
+    mediaBtn.type = 'button';
+    mediaBtn.className = 'action-chip xs';
+    mediaBtn.textContent = '+ Медиа';
+    mediaBtn.addEventListener('click', () => {
+      state.pendingVaultMediaTarget = note.id;
+      $('vaultMediaPicker').value = '';
+      $('vaultMediaPicker').click();
+    });
+
+    const cpBtn = document.createElement('button');
+    cpBtn.type = 'button';
+    cpBtn.className = 'action-chip xs';
+    cpBtn.textContent = 'Коп.';
+    cpBtn.addEventListener('click', () => {
+      const txt = [...new Set([note.title, note.url, note.content].filter(Boolean))].join('\n');
+      navigator.clipboard?.writeText(txt);
+      showToast('Скопировано');
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'action-chip xs danger';
+    delBtn.textContent = '×';
+    delBtn.addEventListener('click', () => {
+      const idx = state.vaultData.notes.findIndex(x => x.id === note.id);
+      if (idx >= 0) {
+        state.vaultData.notes.splice(idx, 1);
+        state.vaultData.deletedNoteIds = state.vaultData.deletedNoteIds || [];
+        state.vaultData.deletedNoteIds.push(note.id);
+        card.remove();
+        filterVaultCardsInPlace();
+        markVaultDirty(120);
+      }
+    });
+
+    acts.append(mediaBtn, cpBtn, delBtn);
+    foot.append(dt, acts);
+    card.appendChild(foot);
+    return card;
+  }
+
+  function filterVaultCardsInPlace() {
+    const grid = $('vaultGrid');
+    if (!grid) return;
+    const q = state.vaultSearch.trim().toLowerCase();
+    const activeCat = state.vaultActiveCat;
+    let visible = 0;
+    for (const el of grid.children) {
+      if (!el.classList.contains('vault-card')) continue;
+      const catOk = activeCat === 'Все' || el.dataset.cat === activeCat;
+      const qOk = !q || (el.dataset.search || '').includes(q);
+      const show = catOk && qOk;
+      el.classList.toggle('hidden', !show);
+      if (show) visible++;
+    }
+    let emptyEl = grid.querySelector('.vault-empty-msg');
+    if (visible === 0) {
+      if (!emptyEl) {
+        emptyEl = document.createElement('div');
+        emptyEl.className = 'task-empty vault-empty-msg';
+        emptyEl.style.textAlign = 'center';
+        emptyEl.style.padding = '24px 8px';
+        grid.appendChild(emptyEl);
+      }
+      emptyEl.textContent = q ? 'Ничего не найдено' : 'Пока пусто — добавь ссылку, заметку, фото или видео выше';
+      emptyEl.classList.remove('hidden');
+    } else if (emptyEl) {
+      emptyEl.classList.add('hidden');
     }
   }
 
-  function updateSyncIndicators() {
+  function renderVaultGrid() {
+    const cats = state.vaultData.categories && state.vaultData.categories.length
+      ? state.vaultData.categories
+      : (state.vaultData.categories = [...DEFAULT_CATS]);
+    const notes = state.vaultData.notes || (state.vaultData.notes = []);
+    const grid = $('vaultGrid');
+    grid.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    for (const note of notes) {
+      frag.appendChild(buildVaultCard(note, cats));
+    }
+    grid.appendChild(frag);
+    filterVaultCardsInPlace();
+  }
+
+  function renderVault() {
+    state.viewDirty.vault = false;
+    renderVaultCatBar();
+    renderVaultComposerCats();
+    renderVaultDraftThumbs();
+    renderVaultGrid();
+  }
+
+  function updateSyncIndicators(forceSyncPane = false) {
     const topDot = $('topSyncDot');
     const topLbl = $('topSyncLabel');
     const refBtn = $('topRefreshBtn');
-    const cardDot = $('syncCardDot');
-    const cardTitle = $('syncCardTitle');
-    const cardSub = $('syncCardSub');
-    const stats = $('syncHeroStats');
-    const errBox = $('syncErrBox');
 
     refBtn?.classList.toggle('spinning', state.syncing);
-    $('syncManualBtn').disabled = !state.syncConfig || state.syncing;
-    $('syncDisconnectBtn').classList.toggle('hidden', !state.syncConfig);
 
     let dotCls = '';
     let pillText = 'Оффлайн';
@@ -2364,22 +2855,24 @@
       sub = `${state.syncConfig.repo} · ${when}`;
     }
 
-    topDot.className = 'sync-dot ' + dotCls;
-    topLbl.textContent = pillText;
-    cardDot.className = 'sync-dot lg ' + dotCls;
-    cardTitle.textContent = title;
-    cardSub.textContent = sub;
+    if (topDot) topDot.className = 'sync-dot ' + dotCls;
+    if (topLbl) topLbl.textContent = pillText;
 
-    const bnavDot = $('bnavSyncDot');
-    if (bnavDot) {
-      bnavDot.className = dotCls ? ('bnav-dot ' + dotCls) : 'bnav-dot hidden';
-    }
+    // Skip 15 hidden DOM writes inside #viewSync unless user is viewing Sync tab!
+    if (!forceSyncPane && state.view !== 'sync') return;
+
+    $('syncManualBtn').disabled = !state.syncConfig || state.syncing;
+    $('syncDisconnectBtn').classList.toggle('hidden', !state.syncConfig);
+    $('syncCardDot').className = 'sync-dot lg ' + dotCls;
+    $('syncCardTitle').textContent = title;
+    $('syncCardSub').textContent = sub;
 
     const pCnt = (state.hubData.projects || []).length;
     const lCnt = (state.limitsData.accounts || []).length;
     const nCnt = (state.vaultData.notes || []).length;
-    stats.textContent = `Проектов: ${pCnt} · Лимитов: ${lCnt} · Заметок: ${nCnt}` + (pendingCount > 0 ? ` · В очереди: ${pendingCount}` : '');
+    $('syncHeroStats').textContent = `Проектов: ${pCnt} · Лимитов: ${lCnt} · Заметок: ${nCnt}` + (pendingCount > 0 ? ` · В очереди: ${pendingCount}` : '');
 
+    const errBox = $('syncErrBox');
     if (state.lastSyncError) {
       errBox.textContent = state.lastSyncError;
       errBox.classList.remove('hidden');
@@ -2402,12 +2895,6 @@
     if (clrPassBtn) {
       clrPassBtn.classList.toggle('hidden', !state.vaultPassphrase);
     }
-
-    const schemeBox = $('shareSchemeBox');
-    if (schemeBox) {
-      const baseUrl = location.origin + location.pathname;
-      schemeBox.textContent = `${baseUrl}?share_url=`;
-    }
   }
 
   function renderActiveView() {
@@ -2420,14 +2907,6 @@
     else if (state.view === 'vault' && !isTypingInCard) renderVault();
   }
 
-  function renderAll() {
-    renderProjectsList();
-    if (state.view === 'detail') renderDetail();
-    renderLimits();
-    renderVault();
-    updateSyncIndicators();
-  }
-
   // =========================================================
   // 8. Wire Events
   // =========================================================
@@ -2436,17 +2915,9 @@
       const v = btn.dataset.view;
       if (v === 'projects') {
         state.selectedId = null;
-        renderProjectsList();
         setView('projects');
-      } else if (v === 'limits') {
-        renderLimits();
-        setView('limits');
-      } else if (v === 'vault') {
-        renderVault();
-        setView('vault');
-      } else if (v === 'sync') {
-        updateSyncIndicators();
-        setView('sync');
+      } else {
+        setView(v);
       }
     });
   });
@@ -2491,78 +2962,91 @@
 
   $('backToListBtn').addEventListener('click', () => {
     state.selectedId = null;
-    renderProjectsList();
     setView('projects');
   });
 
   $('topSyncPill').addEventListener('click', () => {
-    updateSyncIndicators();
     setView('sync');
   });
   $('topRefreshBtn').addEventListener('click', () => syncNow(true));
   $('syncManualBtn').addEventListener('click', () => syncNow(true));
 
-  // Projects Search, Tabs & Sort
+  // Projects Search (debounced 75ms), Tabs & Sort
+  let projSearchTimer = null;
   $('projSearchInput').addEventListener('input', e => {
     state.projSearch = e.target.value;
-    renderProjectsList();
+    clearTimeout(projSearchTimer);
+    projSearchTimer = setTimeout(renderProjectsList, 75);
   });
 
   document.querySelectorAll('#catTabs button').forEach(btn => {
     btn.addEventListener('click', () => {
+      if (state.category === btn.dataset.cat) return;
       state.category = btn.dataset.cat;
-      renderProjectsList();
+      $('catTabs').classList.toggle('ext-active', state.category === 'extensions');
+      document.querySelectorAll('#catTabs button').forEach(b => {
+        b.setAttribute('aria-selected', b.dataset.cat === state.category ? 'true' : 'false');
+      });
+      requestAnimationFrame(renderProjectsList);
     });
   });
 
   document.querySelectorAll('#sortChips .sort-chip').forEach(btn => {
     btn.addEventListener('click', () => {
+      if (state.sortBy === btn.dataset.sort) return;
       state.sortBy = btn.dataset.sort;
       document.querySelectorAll('#sortChips .sort-chip').forEach(b => b.classList.toggle('active', b === btn));
       renderProjectsList();
     });
   });
 
-  // Project Detail Edits
+  // Project Detail Edits (debounced IDB + granular in-place toggles!)
   $('detailVersion').addEventListener('input', e => {
     const p = getSelectedProject();
     if (!p) return;
     p.version = e.target.value.trim();
-    markHubDirty(p);
+    markHubDirty(p, 300);
   });
+  $('detailVersion').addEventListener('blur', flushPendingCache);
   $('detailChanges').addEventListener('input', e => {
     autoSizeTextarea(e.target);
     const p = getSelectedProject();
     if (!p) return;
     p.lastChanges = e.target.value;
-    markHubDirty(p);
+    markHubDirty(p, 300);
   });
+  $('detailChanges').addEventListener('blur', flushPendingCache);
   $('detailComments').addEventListener('input', e => {
     autoSizeTextarea(e.target);
     const p = getSelectedProject();
     if (!p) return;
     p.privateComments = e.target.value;
-    markHubDirty(p);
+    markHubDirty(p, 300);
   });
+  $('detailComments').addEventListener('blur', flushPendingCache);
   $('historyToggleBtn').addEventListener('click', () => {
     state.historyOpen = !state.historyOpen;
-    renderDetail();
+    $('historyChevron').classList.toggle('open', state.historyOpen);
+    $('historyDrawer').classList.toggle('hidden', !state.historyOpen);
   });
   document.querySelectorAll('#stagePicker .stage-chip').forEach(btn => {
     btn.addEventListener('click', () => {
       const p = getSelectedProject();
       if (!p) return;
       p.stage = p.stage === btn.dataset.stage ? '' : btn.dataset.stage;
-      markHubDirty(p);
-      renderDetail();
+      document.querySelectorAll('#stagePicker .stage-chip').forEach(b => {
+        b.classList.toggle('active', b.dataset.stage === p.stage);
+      });
+      markHubDirty(p, 120);
     });
   });
   $('scrambleTrackBtn').addEventListener('click', () => {
     const p = getSelectedProject();
     if (!p) return;
     p.hasScramble = !p.hasScramble;
-    markHubDirty(p);
-    renderDetail();
+    $('scrambleTrackBtn').classList.toggle('active', !!p.hasScramble);
+    $('scrambleTrackBox').innerHTML = createTaskSvg(p.hasScramble ? 'done' : 'pending', 'ideas');
+    markHubDirty(p, 120);
   });
   $('deleteProjBtn').addEventListener('click', () => {
     const p = getSelectedProject();
@@ -2622,9 +3106,11 @@
     const p = getSelectedProject();
     if (!files.length || !target || !p) return;
 
+    let changed = false;
     for (const f of files) {
-      const rel = await stageMediaFile(f, 'project', p.id);
+      const rel = await stageMediaFile(f, 'project', p.id, true);
       if (!rel) continue;
+      changed = true;
       if (target.taskId === '__draft__') {
         state.draftTaskImages[target.kind].push(rel);
       } else {
@@ -2634,11 +3120,16 @@
           t.images = t.images || [];
           t.images.push(rel);
           t.updatedAt = new Date().toISOString();
-          markHubDirty(p);
         }
       }
     }
-    renderDetail();
+    if (changed) {
+      scheduleSaveCache(['pendingUploads'], 50);
+      if (target.taskId !== '__draft__') markHubDirty(p, 50);
+      else scheduleSync(800);
+      if (target.taskId === '__draft__') renderDraftTaskThumbs(target.kind);
+      else renderTaskList(target.kind === 'bugs' ? $('bugsList') : $('ideasList'), target.kind === 'bugs' ? $('bugsCount') : $('ideasCount'), target.kind === 'bugs' ? p.bugs : p.ideas, target.kind, p);
+    }
   });
 
   // Add Project Modal
@@ -2691,10 +3182,10 @@
     renderDetail();
   });
 
-  // Vault Events
+  // Vault Events (instant in-place search filter — zero DOM rebuild!)
   $('vaultSearchInput').addEventListener('input', e => {
     state.vaultSearch = e.target.value;
-    renderVault();
+    filterVaultCardsInPlace();
   });
   $('vaultNewBody').addEventListener('input', e => autoSizeTextarea(e.target));
 
@@ -2708,11 +3199,12 @@
     try {
       const txt = (await navigator.clipboard.readText()).trim();
       if (!txt) { showToast('Буфер пуст'); return; }
-      if (/^https?:\/\//i.test(txt) || /^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(txt)) {
-        $('vaultNewUrl').value = txt;
-        if (!$('vaultNewTitle').value.trim()) $('vaultNewTitle').value = extractDomainTitle(txt);
+      const validUrl = normalizeUrl(txt);
+      if (validUrl) {
+        $('vaultNewUrl').value = validUrl;
+        if (!$('vaultNewTitle').value.trim()) $('vaultNewTitle').value = validUrl;
         state.vaultComposerCat = 'Ссылки';
-        renderVault();
+        syncVaultComposerCatActive();
         showToast('Ссылка вставлена');
       } else {
         $('vaultNewBody').value = ($('vaultNewBody').value ? $('vaultNewBody').value + '\n' : '') + txt;
@@ -2729,9 +3221,11 @@
     if (!files.length) return;
     showToast(files.some(f => f.type?.startsWith('video/')) ? 'Обработка видео...' : 'Подготовка фото...');
 
+    let changed = false;
     for (const f of files) {
-      const rel = await stageMediaFile(f, 'vault');
+      const rel = await stageMediaFile(f, 'vault', 'general', true);
       if (!rel) continue;
+      changed = true;
       if (state.pendingVaultMediaTarget === '__draft__') {
         state.draftVaultMedia.push(rel);
       } else {
@@ -2740,11 +3234,19 @@
           note.images = note.images || [];
           note.images.push(rel);
           note.updatedAt = new Date().toISOString();
-          markVaultDirty();
         }
       }
     }
-    renderVault();
+    if (changed) {
+      scheduleSaveCache(['pendingUploads'], 50);
+      if (state.pendingVaultMediaTarget === '__draft__') {
+        renderVaultDraftThumbs();
+        scheduleSync(800);
+      } else {
+        markVaultDirty(50);
+        renderVaultGrid();
+      }
+    }
   });
 
   $('vaultAddBtn').addEventListener('click', () => {
@@ -2762,7 +3264,7 @@
       return;
     }
 
-    const title = titleRaw || (urlRaw ? extractDomainTitle(urlRaw) : (bodyRaw ? bodyRaw.slice(0, 42) : 'Медиа-заметка'));
+    const title = titleRaw || (urlRaw ? urlRaw : (extractFirstLineTitle(bodyRaw) || 'Медиа-заметка'));
     const note = {
       id: uid('mob'),
       title,
@@ -2780,8 +3282,12 @@
     $('vaultNewBody').value = '';
     autoSizeTextarea($('vaultNewBody'));
     state.draftVaultMedia = [];
-    markVaultDirty();
-    renderVault();
+    renderVaultDraftThumbs();
+    markVaultDirty(100);
+    const grid = $('vaultGrid');
+    const card = buildVaultCard(note, state.vaultData.categories || DEFAULT_CATS);
+    grid.insertBefore(card, grid.firstChild);
+    filterVaultCardsInPlace();
     showToast('Сохранено в заметки');
   });
 
@@ -2858,36 +3364,42 @@
     });
   }
 
+  async function downloadShortcutFile(remoteFile, saveFileName, shareTitle, btn) {
+    try {
+      btn.disabled = true;
+      const resp = await fetch(remoteFile, { cache: 'no-store' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const buf = await resp.arrayBuffer();
+      const file = new File([buf], saveFileName, { type: 'application/octet-stream' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: shareTitle });
+      } else {
+        const url = URL.createObjectURL(file);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = saveFileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        showToast('Файл скачан — открой его в «Файлах»');
+      }
+    } catch (err) {
+      if (err && err.name !== 'AbortError') {
+        showToast('Не удалось скачать команду: ' + (err.message || err));
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   const installScBtn = $('installShortcutBtn');
   if (installScBtn) {
-    installScBtn.addEventListener('click', async () => {
-      try {
-        installScBtn.disabled = true;
-        const resp = await fetch('0N1-Hub.shortcut', { cache: 'no-store' });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const buf = await resp.arrayBuffer();
-        const file = new File([buf], '0N1 Hub.shortcut', { type: 'application/octet-stream' });
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({ files: [file], title: '0N1 Hub' });
-        } else {
-          const url = URL.createObjectURL(file);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = '0N1 Hub.shortcut';
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 4000);
-          showToast('Файл скачан — открой его в «Файлах»');
-        }
-      } catch (err) {
-        if (err && err.name !== 'AbortError') {
-          showToast('Не удалось скачать команду: ' + (err.message || err));
-        }
-      } finally {
-        installScBtn.disabled = false;
-      }
-    });
+    installScBtn.addEventListener('click', () => downloadShortcutFile('0N1-Hub.shortcut', '0N1 Hub.shortcut', '0N1 Hub', installScBtn));
+  }
+  const installQuickBtn = $('installQuickShortcutBtn');
+  if (installQuickBtn) {
+    installQuickBtn.addEventListener('click', () => downloadShortcutFile('0N1-Quick.shortcut', '0N1 Quick.shortcut', '0N1 Quick', installQuickBtn));
   }
 
   const hardReloadBtn = $('hardReloadBtn');
@@ -2914,21 +3426,35 @@
 
   window.addEventListener('online', () => { updateSyncIndicators(); syncNow(false); });
   window.addEventListener('offline', () => updateSyncIndicators());
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.syncConfig && navigator.onLine) {
-      syncNow(false);
+  window.addEventListener('pagehide', flushPendingCache);
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'hidden') {
+      flushPendingCache();
+      stopLimitsTicker();
+      return;
+    }
+    if (state.view === 'limits') {
+      tickLimitsInPlace();
+      startLimitsTicker();
+    }
+    if (state.syncConfig && navigator.onLine && !state.syncing) {
+      const hasLocalDirty = state.dirtyHub || state.dirtyVault || state.dirtyLimits || state.pendingUploads.length > 0;
+      if (hasLocalDirty || await checkRemoteHeadChanged(false)) {
+        syncNow(false);
+      }
     }
   });
 
   // =========================================================
-  // 9. Bootstrap (Load Offline Cache + Handle Share Params + Sync)
+  // 9. Bootstrap (1-Tx Offline Cache + Lazy Active View + Smart Sync)
   // =========================================================
   async function bootstrap() {
-    runBootAnimation();
-    initScrambleSignature($('scrambleSignProj'));
-    initScrambleSignature($('scrambleSignLimits'));
-    initScrambleSignature($('scrambleSignVault'));
-    initScrambleSignature($('scrambleSignSync'));
+    const params = new URLSearchParams(location.search);
+    const shareUrl = params.get('share_url') || params.get('url') || '';
+    const shareTitle = params.get('share_title') || params.get('title') || '';
+    const shareText = params.get('share_text') || params.get('text') || '';
+
+    runBootAnimation(!!(shareUrl || shareTitle || shareText));
 
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
       const hadController = !!navigator.serviceWorker.controller;
@@ -2939,24 +3465,28 @@
         location.reload();
       });
       navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
+        let lastSwCheck = Date.now();
         document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') reg.update().catch(() => {});
+          if (document.visibilityState === 'visible' && Date.now() - lastSwCheck > 300000) {
+            lastSwCheck = Date.now();
+            reg.update().catch(() => {});
+          }
         });
       }).catch(() => {});
     }
 
-    // Restore offline state from IndexedDB
+    // Restore offline state in ONE single IndexedDB transaction (instead of 8!)
     try {
-      const [cfg, pass, hub, vault, limits, dirty, pend, lastAt] = await Promise.all([
-        DB.get('kv', 'syncConfig'),
-        DB.get('kv', 'vaultPassphrase'),
-        DB.get('kv', 'hubData'),
-        DB.get('kv', 'vaultData'),
-        DB.get('kv', 'limitsData'),
-        DB.get('kv', 'dirty'),
-        DB.get('kv', 'pendingUploads'),
-        DB.get('kv', 'lastSyncAt')
-      ]);
+      const kv = await DB.getMany('kv', ['syncConfig', 'vaultPassphrase', 'hubData', 'vaultData', 'limitsData', 'dirty', 'pendingUploads', 'lastSyncAt', 'syncMeta']);
+      const cfg = kv.syncConfig;
+      const pass = kv.vaultPassphrase;
+      const hub = kv.hubData;
+      const vault = kv.vaultData;
+      const limits = kv.limitsData;
+      const dirty = kv.dirty;
+      const pend = kv.pendingUploads;
+      const lastAt = kv.lastSyncAt;
+      const syncMeta = kv.syncMeta;
 
       if (pass && typeof pass === 'string') {
         state.vaultPassphrase = pass;
@@ -2990,35 +3520,39 @@
       }
       if (Array.isArray(pend)) state.pendingUploads = pend;
       if (lastAt) state.lastSyncAt = lastAt;
+      if (syncMeta && typeof syncMeta === 'object') {
+        if (syncMeta.lastHeadEtag) state.lastHeadEtag = syncMeta.lastHeadEtag;
+        if (syncMeta.lastHeadSha) state.lastHeadSha = syncMeta.lastHeadSha;
+        if (syncMeta.fileEtags && typeof syncMeta.fileEtags === 'object') state.fileEtags = syncMeta.fileEtags;
+      }
     } catch { }
 
-    // Handle Apple Shortcut share prefill (?share_url=...&share_title=...&share_text=...)
-    const params = new URLSearchParams(location.search);
-    const shareUrl = params.get('share_url') || params.get('url') || '';
-    const shareTitle = params.get('share_title') || params.get('title') || '';
-    const shareText = params.get('share_text') || params.get('text') || '';
+    updateSyncIndicators();
 
-    renderAll();
-
+    // Render ONLY the initial active tab (zero eager hidden-tab DOM or media fetches!)
     if (shareUrl || shareTitle || shareText) {
       $('vaultNewUrl').value = shareUrl;
-      $('vaultNewTitle').value = shareTitle || (shareUrl ? extractDomainTitle(shareUrl) : '');
+      $('vaultNewTitle').value = shareTitle || (shareUrl || extractFirstLineTitle(shareText));
       $('vaultNewBody').value = shareText;
       autoSizeTextarea($('vaultNewBody'));
       if (shareUrl) state.vaultComposerCat = 'Ссылки';
-      renderVault();
-      setView('vault');
+      setView('vault', true);
       try { history.replaceState(null, '', location.pathname); } catch { }
       showToast('Ссылка подставлена — нажми «Сохранить»');
     } else if (!state.syncConfig) {
-      setView('sync');
+      setView('sync', true);
     } else {
-      setView('projects');
+      setView('projects', true);
     }
 
     startLiveSyncLoop();
     if (state.syncConfig && navigator.onLine) {
-      syncNow(false);
+      const hasLocalDirty = state.dirtyHub || state.dirtyVault || state.dirtyLimits || state.pendingUploads.length > 0;
+      if (hasLocalDirty || !state.lastHeadSha) {
+        syncNow(false);
+      } else {
+        checkRemoteHeadChanged(false).then(changed => { if (changed) syncNow(false); });
+      }
     }
   }
 
