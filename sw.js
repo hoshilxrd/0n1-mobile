@@ -1,9 +1,9 @@
-const CACHE_NAME = '0n1-mobile-shell-v11';
+const CACHE_NAME = '0n1-mobile-shell-v12';
 const SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=11',
-  './app.js?v=11',
+  './styles.css?v=12',
+  './app.js?v=12',
   './manifest.webmanifest',
   './fonts/inter-cyrillic.woff2',
   './fonts/inter-latin.woff2',
@@ -75,5 +75,55 @@ self.addEventListener('fetch', event => {
         return netPromise.then(resp => resp || cache.match('./index.html'));
       })
     )
+  );
+});
+
+// ==================== Apple iOS Web Push (AI Limit Resets 5h / 7d) ====================
+self.addEventListener('push', event => {
+  let data = {};
+  if (event.data) {
+    try {
+      data = event.data.json();
+    } catch {
+      try {
+        data = { title: '0N1 Hub', body: event.data.text() };
+      } catch { }
+    }
+  }
+
+  const title = data.title || '⚡ 0N1 Hub — Лимит сброшен';
+  const body = data.body || 'Лимит обновился до 100% — можно работать!';
+  const tag = data.tag || ('0n1-limit-' + Date.now());
+  const url = data.url || './?view=limits';
+
+  // Apple Web Push strictly requires calling showNotification inside waitUntil on every push
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: './icons/icon-180.png?v=3',
+      badge: './icons/icon-180.png?v=3',
+      tag,
+      renotify: false,
+      data: { url }
+    })
+  );
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || './?view=limits';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          try { client.postMessage({ type: 'openLimits' }); } catch { }
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
   );
 });
