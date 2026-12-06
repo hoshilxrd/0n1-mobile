@@ -18,7 +18,7 @@
   font-family: 'JetBrains Mono';
   font-style: normal;
   font-weight: 400 700;
-  font-display: block;
+  font-display: swap;
   src: url('fonts/jetbrains-mono-cyrillic.woff2') format('woff2');
   unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }
@@ -26,7 +26,7 @@
   font-family: 'JetBrains Mono';
   font-style: normal;
   font-weight: 400 700;
-  font-display: block;
+  font-display: swap;
   src: url('fonts/jetbrains-mono-latin.woff2') format('woff2');
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
@@ -128,7 +128,8 @@ body {
   justify-content: center;
   padding: 24px;
   opacity: 1;
-  transition: opacity 0.24s ease;
+  transition: opacity 0.16s ease;
+  pointer-events: none;
 }
 .boot-overlay.done {
   opacity: 0;
@@ -316,7 +317,6 @@ body {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  -webkit-overflow-scrolling: touch;
   padding: 12px 14px 18px;
 }
 .view-pane {
@@ -325,11 +325,6 @@ body {
   gap: 11px;
   max-width: 680px;
   margin: 0 auto;
-  animation: pane-in 0.14s cubic-bezier(0.2, 0.9, 0.2, 1);
-}
-@keyframes pane-in {
-  from { opacity: 0.6; transform: translate3d(0, 4px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 /* Search Input (16px prevents iOS Safari zoom) */
@@ -426,7 +421,9 @@ body {
   display: inline-flex;
   gap: 5px;
   overflow-x: auto;
+  scrollbar-width: none;
 }
+.sort-chips::-webkit-scrollbar { display: none; }
 .sort-chip {
   height: 28px;
   padding: 0 9px;
@@ -474,6 +471,9 @@ body {
   color: inherit;
   font: inherit;
   cursor: pointer;
+  contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 66px;
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 .proj-row:active {
@@ -556,6 +556,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  contain: layout style;
 }
 .detail-title-line {
   display: flex;
@@ -769,6 +770,7 @@ body {
   border-radius: 9px;
   background: rgba(255, 255, 255, 0.025);
   border: 1px solid var(--line);
+  contain: layout style;
 }
 .task-row-main {
   display: flex;
@@ -957,7 +959,9 @@ body {
   gap: 6px;
   overflow-x: auto;
   padding-bottom: 2px;
+  scrollbar-width: none;
 }
+.vault-cats-bar::-webkit-scrollbar { display: none; }
 .vault-cat-chip {
   height: 30px;
   padding: 0 11px;
@@ -1008,7 +1012,9 @@ body {
   display: flex;
   gap: 5px;
   overflow-x: auto;
+  scrollbar-width: none;
 }
+.vault-composer-cats::-webkit-scrollbar { display: none; }
 .vault-composer-cat {
   height: 26px;
   padding: 0 9px;
@@ -1045,6 +1051,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 145px;
 }
 .vault-card-head {
   display: flex;
@@ -1057,6 +1066,21 @@ body {
   color: var(--text);
   word-break: break-word;
   outline: none;
+  min-width: 0;
+}
+.vault-card-title.is-link {
+  color: var(--blue);
+  text-decoration: none;
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-all;
 }
 .vault-card-tag {
   font: 500 11px var(--font);
@@ -1237,10 +1261,24 @@ body {
   margin-bottom: 10px;
 }
 .guide-steps strong { color: var(--text); }
-.share-copy-row {
+.share-copy-col {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
+}
+.share-tok-btn {
+  width: 100%;
+  justify-content: center;
+}
+.share-copy-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.share-copy-row .btn-primary {
+  width: 100%;
+  padding: 0 10px;
+  font-size: 12.5px;
 }
 .share-url-box {
   flex: 1;
@@ -1477,6 +1515,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 168px;
 }
 
 .limit-card-head {
@@ -1657,10 +1698,14 @@ body {
   overflow: hidden;
 }
 .limit-bar-fill {
+  width: 100%;
   height: 100%;
   border-radius: 4px;
   background: var(--green);
-  transition: width 0.18s ease, background 0.18s ease;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 0.18s ease, background-color 0.18s ease;
+  will-change: transform;
 }
 .limit-bar-fill.low { background: var(--yellow); }
 .limit-bar-fill.zero { background: var(--red); }
