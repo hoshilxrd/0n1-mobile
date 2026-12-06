@@ -70,7 +70,7 @@
   // 2. App State
   // =========================================================
   const state = {
-    view: 'projects', // 'projects' | 'detail' | 'vault' | 'sync'
+    view: 'projects', // 'projects' | 'detail' | 'limits' | 'vault' | 'sync'
     category: 'programs',
     sortBy: 'lastDev',
     projSearch: '',
@@ -90,6 +90,12 @@
       notes: [],
       deletedNoteIds: []
     },
+    limitsData: {
+      version: 1,
+      updatedAt: '',
+      accounts: [],
+      deletedIds: []
+    },
     vaultActiveCat: 'Все',
     vaultComposerCat: 'Ссылки',
     vaultSearch: '',
@@ -107,6 +113,8 @@
     lastSyncSummary: '',
     dirtyHub: false,
     dirtyVault: false,
+    dirtyLimits: false,
+    limitsTicker: null,
     pendingUploads: [], // [{ remotePath }]
     syncTimer: null,
     livePollTimer: null,
@@ -268,12 +276,41 @@
     } catch { return 'Ссылка'; }
   }
 
+  function isValidHttpUrl(s) {
+    if (typeof s !== 'string') return false;
+    const t = s.trim();
+    if (!t || /\s/.test(t)) return false;
+    return /^https?:\/\/[^\s/$.?#].\S*$/i.test(t);
+  }
+
   function normalizeUrl(raw) {
     const s = (raw || '').trim();
-    if (!s) return '';
-    if (/^https?:\/\//i.test(s)) return s;
-    if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(s)) return 'https://' + s;
-    return s;
+    if (!s || /\s/.test(s)) return '';
+    if (isValidHttpUrl(s)) return s;
+    if (/^[a-z0-9.-]+\.[a-z]{2,}(\/\S*)?$/i.test(s)) return 'https://' + s;
+    return '';
+  }
+
+  function sanitizeVaultNote(note) {
+    if (!note || typeof note !== 'object') return false;
+    const rawUrl = (note.url || '').trim();
+    if (!rawUrl) return false;
+    const valid = normalizeUrl(rawUrl);
+    if (valid) {
+      if (valid !== note.url) { note.url = valid; return true; }
+      return false;
+    }
+    const curContent = (note.content || '').trim();
+    if (!curContent) {
+      note.content = rawUrl;
+    } else if (!curContent.includes(rawUrl)) {
+      note.content = rawUrl + '\n' + curContent;
+    }
+    if (!note.title || !note.title.trim()) {
+      note.title = rawUrl.length > 60 ? rawUrl.slice(0, 60) + '…' : rawUrl;
+    }
+    note.url = '';
+    return true;
   }
 
   function parseSyncCode(raw) {
@@ -701,6 +738,57 @@
     };
   }
 
+  function mergeLimitsData(local, remote) {
+    if (!remote) return local;
+    const delIds = mergeTombstones(local.deletedIds, remote.deletedIds, 200);
+    const delSet = new Set(delIds.map(s => s.toLowerCase()));
+    const seen = new Set();
+    const merged = [];
+
+    // 1. Keep PC's auto-Codex accounts (non-manual) from remote first
+    for (const ra of (remote.accounts || [])) {
+      if (ra.manual !== false) continue;
+      const k = String(ra.id || '').toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      merged.push(ra);
+    }
+
+    // 2. Merge manual accounts by id using highest observed timestamp
+    const locManualMap = new Map();
+    for (const la of (local.accounts || [])) {
+      if (la.manual === false || !la.id) continue;
+      const k = String(la.id).toLowerCase();
+      const prev = locManualMap.get(k);
+      if (!prev || (la.observed || 0) > (prev.observed || 0)) locManualMap.set(k, la);
+    }
+
+    for (const ra of (remote.accounts || [])) {
+      if (ra.manual === false) continue;
+      const k = String(ra.id || '').toLowerCase();
+      if (!k || delSet.has(k) || seen.has(k)) continue;
+      seen.add(k);
+      const la = locManualMap.get(k);
+      if (la && (la.observed || 0) > (ra.observed || 0)) merged.push(la);
+      else merged.push(ra);
+    }
+
+    for (const la of (local.accounts || [])) {
+      if (la.manual === false) continue;
+      const k = String(la.id || '').toLowerCase();
+      if (!k || delSet.has(k) || seen.has(k)) continue;
+      seen.add(k);
+      merged.push(la);
+    }
+
+    return {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      accounts: merged,
+      deletedIds: delIds
+    };
+  }
+
   async function drainRemoteInbox(repo, token) {
     const outNotes = [];
     const toDelete = [];
@@ -718,12 +806,21 @@
         const { text, sha } = await ghGetText(repo, token, it.path);
         if (!text) continue;
         const raw = JSON.parse(text);
+        const rawUrl = (raw.url || '').trim();
+        const validUrl = normalizeUrl(rawUrl);
+        let contentStr = (raw.content || '').trim();
+        let titleStr = (raw.title || '').trim();
+        if (rawUrl && !validUrl) {
+          if (!contentStr) contentStr = rawUrl;
+          else if (!contentStr.includes(rawUrl)) contentStr = rawUrl + '\n' + contentStr;
+          if (!titleStr) titleStr = rawUrl.length > 60 ? rawUrl.slice(0, 60) + '…' : rawUrl;
+        }
         const note = {
           id: uid('inb'),
-          title: (raw.title || '').trim() || (raw.url ? extractDomainTitle(raw.url) : 'Заметка с iPhone'),
-          url: (raw.url || '').trim(),
-          content: (raw.content || '').trim(),
-          category: (raw.category || '').trim() || (raw.url ? 'Ссылки' : 'Разное'),
+          title: titleStr || (validUrl ? extractDomainTitle(validUrl) : 'Заметка с iPhone'),
+          url: validUrl,
+          content: contentStr,
+          category: (raw.category || '').trim() || (validUrl ? 'Ссылки' : 'Разное'),
           createdAt: (raw.createdAt || '').trim() || todayIso(),
           updatedAt: new Date().toISOString(),
           images: []
@@ -753,7 +850,8 @@
   async function saveLocalCache() {
     await DB.set('kv', 'hubData', state.hubData);
     await DB.set('kv', 'vaultData', state.vaultData);
-    await DB.set('kv', 'dirty', { hub: state.dirtyHub, vault: state.dirtyVault });
+    await DB.set('kv', 'limitsData', state.limitsData);
+    await DB.set('kv', 'dirty', { hub: state.dirtyHub, vault: state.dirtyVault, limits: state.dirtyLimits });
     await DB.set('kv', 'pendingUploads', state.pendingUploads);
     await DB.set('kv', 'lastSyncAt', state.lastSyncAt);
   }
@@ -826,10 +924,11 @@
       const { repo, token } = state.syncConfig;
       const pass = (state.vaultPassphrase || '').trim();
 
-      // 1. Pull remote hub-data.json and private-vault.json FIRST so we know whether vault is unlocked
-      const [remHubRes, remVaultRes] = await Promise.all([
+      // 1. Pull remote hub-data.json, private-vault.json, and ai-limits.json FIRST
+      const [remHubRes, remVaultRes, remLimitsRes] = await Promise.all([
         ghGetText(repo, token, 'sync/hub-data.json'),
-        ghGetText(repo, token, 'sync/private-vault.json')
+        ghGetText(repo, token, 'sync/private-vault.json'),
+        ghGetText(repo, token, 'sync/ai-limits.json')
       ]);
 
       const remoteHub = remHubRes.text ? JSON.parse(remHubRes.text) : null;
@@ -856,6 +955,28 @@
           }
         } else {
           remoteVault = JSON.parse(remVaultRes.text);
+        }
+      }
+
+      // Decrypt remote ai-limits.json if encrypted (uses same passphrase; never overwrite when locked!)
+      let remoteLimits = null;
+      const remoteLimitsWasEncrypted = VaultCrypto.isEncryptedJson(remLimitsRes.text);
+      let limitsUnlocked = vaultUnlocked;
+
+      if (remLimitsRes.text) {
+        if (remoteLimitsWasEncrypted) {
+          if (!pass) {
+            limitsUnlocked = false;
+          } else {
+            try {
+              const plainLim = await VaultCrypto.decryptJson(remLimitsRes.text, pass);
+              remoteLimits = JSON.parse(plainLim);
+            } catch {
+              limitsUnlocked = false;
+            }
+          }
+        } else {
+          try { remoteLimits = JSON.parse(remLimitsRes.text); } catch { }
         }
       }
 
@@ -890,6 +1011,14 @@
 
       const mergedHub = mergeHubData(state.hubData, remoteHub);
       const mergedVault = vaultUnlocked ? mergeVaultData(state.vaultData, remoteVault) : state.vaultData;
+      const mergedLimits = limitsUnlocked ? mergeLimitsData(state.limitsData, remoteLimits) : state.limitsData;
+
+      let healedVaultNotes = false;
+      if (vaultUnlocked && Array.isArray(mergedVault.notes)) {
+        for (const n of mergedVault.notes) {
+          if (sanitizeVaultNote(n)) healedVaultNotes = true;
+        }
+      }
 
       if (vaultUnlocked && inboxRes.outNotes.length > 0) {
         for (const n of inboxRes.outNotes) {
@@ -902,11 +1031,16 @@
 
       const normHub = d => JSON.stringify({ ...d, updatedAt: '', devHubRoot: '' });
       const normVault = d => JSON.stringify({ ...d, updatedAt: '' });
+      const normLimits = d => JSON.stringify({ ...d, updatedAt: '' });
 
       const pushHub = state.dirtyHub || !remoteHub || normHub(remoteHub) !== normHub(mergedHub);
       const vaultModeChanged = (!!pass && !remoteVaultWasEncrypted) || (!pass && remoteVaultWasEncrypted);
       const pushVault = vaultUnlocked && (
-        state.dirtyVault || !remoteVault || vaultModeChanged || inboxRes.outNotes.length > 0 || normVault(remoteVault) !== normVault(mergedVault)
+        state.dirtyVault || healedVaultNotes || !remoteVault || vaultModeChanged || inboxRes.outNotes.length > 0 || normVault(remoteVault) !== normVault(mergedVault)
+      );
+      const limitsModeChanged = (!!pass && !remoteLimitsWasEncrypted) || (!pass && remoteLimitsWasEncrypted);
+      const pushLimits = limitsUnlocked && (
+        state.dirtyLimits || (!remoteLimits && (mergedLimits.accounts || []).length > 0) || (remoteLimits && (limitsModeChanged || normLimits(remoteLimits) !== normLimits(mergedLimits)))
       );
 
       if (pushHub) {
@@ -918,6 +1052,12 @@
         const wireStr = pass ? await VaultCrypto.encryptJson(plainStr, pass) : plainStr;
         const bytes = new TextEncoder().encode(wireStr);
         await ghPutBytes(repo, token, 'sync/private-vault.json', bytes, remVaultRes.sha, pass ? 'Sync encrypted private-vault from iPhone' : 'Sync private-vault from iPhone');
+      }
+      if (pushLimits) {
+        const plainStr = JSON.stringify(mergedLimits, null, 2);
+        const wireStr = pass ? await VaultCrypto.encryptJson(plainStr, pass) : plainStr;
+        const bytes = new TextEncoder().encode(wireStr);
+        await ghPutBytes(repo, token, 'sync/ai-limits.json', bytes, remLimitsRes.sha, pass ? 'Sync encrypted ai-limits from iPhone' : 'Sync ai-limits from iPhone');
       }
 
       if (vaultUnlocked) {
@@ -934,6 +1074,10 @@
         state.lastSyncError = '';
       } else {
         state.lastSyncError = vaultLockError;
+      }
+      if (limitsUnlocked) {
+        state.limitsData = mergedLimits;
+        state.dirtyLimits = false;
       }
       state.lastSyncAt = new Date().toISOString();
       state.lastSyncSummary = !vaultUnlocked
@@ -1151,6 +1295,7 @@
     state.view = v;
     $('viewProjects').classList.toggle('hidden', v !== 'projects');
     $('viewDetail').classList.toggle('hidden', v !== 'detail');
+    $('viewLimits')?.classList.toggle('hidden', v !== 'limits');
     $('viewVault').classList.toggle('hidden', v !== 'vault');
     $('viewSync').classList.toggle('hidden', v !== 'sync');
 
@@ -1158,18 +1303,21 @@
     $('backToListBtn').classList.toggle('hidden', !inDetail);
     $('topbarBrand').classList.toggle('hidden', inDetail);
 
-    const titles = { projects: '0N1 Hub', vault: 'Личные заметки', sync: 'Синхронизация' };
+    const titles = { projects: '0N1 Hub', limits: 'Лимиты AI', vault: 'Личные заметки', sync: 'Синхронизация' };
     if (titles[v]) $('topbarTitleText').textContent = titles[v];
 
     const navView = v === 'detail' ? 'projects' : v;
     const navEl = $('bottomNav');
     if (navEl) {
-      const idxMap = { projects: '0', vault: '1', sync: '2' };
+      const idxMap = { projects: '0', limits: '1', vault: '2', sync: '3' };
       navEl.dataset.activeIdx = idxMap[navView] || '0';
     }
     document.querySelectorAll('#bottomNav .bnav-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.view === navView);
     });
+
+    if (v === 'limits') startLimitsTicker();
+    else stopLimitsTicker();
 
     $('mainScroll').scrollTop = 0;
   }
@@ -1192,6 +1340,499 @@
     state.dirtyVault = true;
     saveLocalCache();
     scheduleSync();
+  }
+
+  function markLimitsDirty() {
+    state.limitsData.updatedAt = new Date().toISOString();
+    state.dirtyLimits = true;
+    saveLocalCache();
+    scheduleSync();
+  }
+
+  // =========================================================
+  // 7B. AI Limits View & Modal (Synced with Island X & PC)
+  // =========================================================
+  const LIMIT_MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+  const LIMIT_ICONS = [
+    {
+      id: 'antigravity',
+      name: 'Antigravity',
+      short: 'AGY',
+      color: '#c69bff',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="12" cy="12" r="9.2"/><g transform="translate(6.39 6.6) scale(0.72)"><path fill="currentColor" stroke="none" d="M 14.078 13.984 C 14.945 14.635 16.246 14.201 15.053 13.008 C 11.476 9.539 12.235 0 7.790 0 C 3.346 0 4.105 9.539 0.527 13.008 C -0.774 14.309 0.636 14.635 1.503 13.984 C 4.863 11.708 4.647 7.697 7.790 7.697 C 10.934 7.697 10.717 11.708 14.078 13.984 Z"/></g></svg>'
+    },
+    {
+      id: 'claude',
+      name: 'Claude',
+      short: 'Claude',
+      color: '#f2a27c',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="9.2"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="9.5" y1="7.7" x2="14.5" y2="16.3"/><line x1="9.5" y1="16.3" x2="14.5" y2="7.7"/></svg>'
+    },
+    {
+      id: 'codex',
+      name: 'Codex',
+      short: 'Codex',
+      color: '#34d17a',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.2"/><polyline points="8 9 11 12 8 15"/><line x1="13" y1="15" x2="17" y2="15"/></svg>'
+    },
+    {
+      id: 'cursor',
+      name: 'Cursor',
+      short: 'Cursor',
+      color: '#3ec9ff',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path fill="currentColor" stroke="none" d="M 8.8 7.6 L 16.5 12.2 L 12.6 13.2 L 11.0 16.8 Z"/></svg>'
+    },
+    {
+      id: 'windsurf',
+      name: 'Windsurf',
+      short: 'Windsurf',
+      color: '#2dd4bf',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="M 7 10.8 C 10 7.2 14 12.4 17 8.8"/><path d="M 7 15.2 C 10 11.6 14 16.8 17 13.2"/></svg>'
+    },
+    {
+      id: 'opencode',
+      name: 'OpenCode',
+      short: 'OpenCode',
+      color: '#f5f5f7',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><polyline points="10 8.8 7 12 10 15.2"/><polyline points="14 8.8 17 12 14 15.2"/></svg>'
+    },
+    {
+      id: 'gemini',
+      name: 'Gemini',
+      short: 'Gemini',
+      color: '#7aa2ff',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path fill="currentColor" stroke="none" d="M 12 6.8 Q 12 12 17.2 12 Q 12 12 12 17.2 Q 12 12 6.8 12 Q 12 12 12 6.8 Z"/></svg>'
+    },
+    {
+      id: 'other',
+      name: 'Другое',
+      short: 'Другое',
+      color: '#9b9ba6',
+      svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>'
+    }
+  ];
+  const LIMIT_ICON_MAP = Object.fromEntries(LIMIT_ICONS.map(i => [i.id, i]));
+  const LIMIT_DEFAULT_SVCS = new Set(LIMIT_ICONS.map(i => i.name.toLowerCase()).concat(['ide', '']));
+  let limEditingId = null;
+  let limSelectedIcon = 'antigravity';
+
+  function getLimitIcon(id) {
+    return LIMIT_ICON_MAP[(id || '').toLowerCase()] || LIMIT_ICON_MAP.other;
+  }
+
+  function pad2(n) { return String(n).padStart(2, '0'); }
+
+  function formatLimitCountdown(diffSec) {
+    if (diffSec <= 0) return 'Готово';
+    if (diffSec >= 86400) {
+      const hTotal = Math.round(diffSec / 3600);
+      const d = Math.floor(hTotal / 24);
+      const h = hTotal % 24;
+      return h > 0 ? `${d}д ${h}ч` : `${d}д`;
+    }
+    if (diffSec >= 3600) {
+      const mTotal = Math.ceil(diffSec / 60);
+      const h = Math.floor(mTotal / 60);
+      const m = mTotal % 60;
+      return m > 0 ? `${h}ч ${m}м` : `${h}ч`;
+    }
+    if (diffSec >= 60) {
+      const m = Math.floor(diffSec / 60);
+      const s = diffSec % 60;
+      return `${m}м ${pad2(s)}с`;
+    }
+    return `${diffSec}с`;
+  }
+
+  function formatLimitDateShort(unixSec) {
+    if (!unixSec || unixSec <= 0) return '';
+    const d = new Date(unixSec * 1000);
+    return `${pad2(d.getDate())} ${LIMIT_MONTHS[d.getMonth()]} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+
+  function formatLimitDateInput(unixSec) {
+    if (!unixSec || unixSec <= 0) return '';
+    const d = new Date(unixSec * 1000);
+    return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+
+  function parseLimitDateInput(raw) {
+    const s = (raw || '').trim();
+    if (!s) return { ok: true, ts: 0 };
+    const now = new Date();
+    let m = s.match(/^(\d{1,2}):(\d{2})$/);
+    if (m) {
+      const hh = parseInt(m[1], 10);
+      const mm = parseInt(m[2], 10);
+      if (hh > 23 || mm > 59) return { ok: false, error: 'Неверное время (ЧЧ:ММ)' };
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0);
+      if (d.getTime() <= now.getTime() - 60000) d.setDate(d.getDate() + 1);
+      return { ok: true, ts: Math.floor(d.getTime() / 1000) };
+    }
+    m = s.match(/^(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?\s+(\d{1,2}):(\d{2})$/);
+    if (m) {
+      const dd = parseInt(m[1], 10);
+      const mo = parseInt(m[2], 10);
+      let yy = m[3] ? parseInt(m[3], 10) : now.getFullYear();
+      if (yy < 100) yy += 2000;
+      const hh = parseInt(m[4], 10);
+      const mm = parseInt(m[5], 10);
+      if (mo < 1 || mo > 12 || dd < 1 || dd > 31 || hh > 23 || mm > 59) {
+        return { ok: false, error: 'Проверь дату (ДД.ММ ЧЧ:ММ)' };
+      }
+      const d = new Date(yy, mo - 1, dd, hh, mm, 0);
+      if (!m[3] && d.getTime() < now.getTime() - 30 * 86400000) d.setFullYear(d.getFullYear() + 1);
+      return { ok: true, ts: Math.floor(d.getTime() / 1000) };
+    }
+    return { ok: false, error: 'Формат: ДД.ММ ЧЧ:ММ или ЧЧ:ММ' };
+  }
+
+  function computeLimitWinState(win, nowSec, blockedByWeek) {
+    const rem = Number.isFinite(win?.remaining) ? Math.max(0, Math.min(100, Math.round(win.remaining))) : 100;
+    const rst = Number(win?.reset) > 0 ? Math.floor(Number(win.reset)) : 0;
+    if (blockedByWeek) {
+      return { pctText: '0%', pctCls: 'zero', cdText: 'Ждёт сброс', cdCls: 'blocked', dateText: '', barPct: 0, barCls: 'zero' };
+    }
+    if (rst > 0 && rst <= nowSec) {
+      return { pctText: '100%', pctCls: '', cdText: 'Готово', cdCls: 'ready', dateText: '', barPct: 100, barCls: '' };
+    }
+    if (rst === 0 && rem >= 100) {
+      return { pctText: '100%', pctCls: '', cdText: 'Нет таймера', cdCls: 'idle', dateText: '', barPct: 100, barCls: 'idle' };
+    }
+    const pctCls = rem <= 0 ? 'zero' : rem <= 25 ? 'low' : '';
+    const barCls = rem <= 0 ? 'zero' : rem <= 25 ? 'low' : '';
+    const cdText = rst > 0 ? formatLimitCountdown(rst - nowSec) : (rem <= 0 ? 'Исчерпан' : 'Нет таймера');
+    const cdCls = rst > 0 ? '' : (rem <= 0 ? 'blocked' : 'idle');
+    return { pctText: `${rem}%`, pctCls, cdText, cdCls, dateText: rst > 0 ? formatLimitDateShort(rst) : '', barPct: rem, barCls };
+  }
+
+  function mutateLimitWindow(id, weekly, op) {
+    const acc = (state.limitsData.accounts || []).find(a => a.id === id && a.manual !== false);
+    if (!acc) return;
+    const now = Math.floor(Date.now() / 1000);
+    acc.five = acc.five || { remaining: 100, reset: 0 };
+    acc.week = acc.week || { remaining: 100, reset: 0 };
+    const w = weekly ? acc.week : acc.five;
+
+    if (op === 'start') {
+      w.reset = now + (weekly ? 7 * 86400 : 5 * 3600);
+      if (w.remaining >= 99.5 || w.remaining < 0) w.remaining = 90;
+      if (!weekly && (!acc.week.reset || acc.week.reset <= now)) {
+        acc.week.reset = now + 7 * 86400;
+        if (acc.week.remaining >= 99.5 || acc.week.remaining < 0) acc.week.remaining = 95;
+      }
+    } else if (op === 'exhaust') {
+      w.remaining = 0;
+      if (!w.reset || w.reset <= now) {
+        w.reset = now + (weekly ? 7 * 86400 : 5 * 3600);
+        if (!weekly && (!acc.week.reset || acc.week.reset <= now)) {
+          acc.week.reset = now + 7 * 86400;
+          if (acc.week.remaining >= 99.5 || acc.week.remaining < 0) acc.week.remaining = 95;
+        }
+      }
+    } else if (op === 'reset') {
+      w.remaining = 100;
+      w.reset = 0;
+    }
+
+    acc.observed = now;
+    markLimitsDirty();
+    renderLimits();
+  }
+
+  function buildLimitWinEl(acc, weekly, nowSec, blockedByWeek) {
+    const win = weekly ? acc.week : acc.five;
+    const st = computeLimitWinState(win, nowSec, blockedByWeek);
+    const row = document.createElement('div');
+    row.className = 'limit-win';
+    row.dataset.accId = acc.id;
+    row.dataset.winKey = weekly ? 'week' : 'five';
+
+    const top = document.createElement('div');
+    top.className = 'limit-win-top';
+
+    const left = document.createElement('div');
+    left.className = 'limit-win-left';
+    const tag = document.createElement('span');
+    tag.className = 'limit-win-tag';
+    tag.textContent = (win && win.label) ? win.label : (weekly ? '7д' : '5ч');
+    const pct = document.createElement('span');
+    pct.className = 'limit-win-pct' + (st.pctCls ? ' ' + st.pctCls : '');
+    pct.dataset.role = 'pct';
+    pct.textContent = st.pctText;
+    left.append(tag, pct);
+
+    const right = document.createElement('div');
+    right.className = 'limit-win-right';
+    const cd = document.createElement('span');
+    cd.className = 'limit-win-cd' + (st.cdCls ? ' ' + st.cdCls : '');
+    cd.dataset.role = 'cd';
+    cd.textContent = st.cdText;
+    const dt = document.createElement('span');
+    dt.className = 'limit-win-date';
+    dt.dataset.role = 'date';
+    dt.textContent = st.dateText;
+    right.append(cd, dt);
+    top.append(left, right);
+
+    const bottom = document.createElement('div');
+    bottom.className = 'limit-win-bottom';
+    const track = document.createElement('div');
+    track.className = 'limit-bar-track';
+    const fill = document.createElement('div');
+    fill.className = 'limit-bar-fill' + (st.barCls ? ' ' + st.barCls : '');
+    fill.dataset.role = 'bar';
+    fill.style.width = st.barPct + '%';
+    track.appendChild(fill);
+    bottom.appendChild(track);
+
+    if (acc.manual !== false) {
+      const acts = document.createElement('div');
+      acts.className = 'limit-micro-acts';
+      const mkBtn = (lbl, cls, op) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'limit-m-btn' + (cls ? ' ' + cls : '');
+        b.textContent = lbl;
+        b.addEventListener('click', () => mutateLimitWindow(acc.id, weekly, op));
+        return b;
+      };
+      acts.append(mkBtn('▶', '', 'start'), mkBtn('0%', 'exhaust', 'exhaust'), mkBtn('↺', 'reset', 'reset'));
+      bottom.appendChild(acts);
+    }
+
+    row.append(top, bottom);
+    return row;
+  }
+
+  function tickLimitsInPlace() {
+    if (state.view !== 'limits') return;
+    const listEl = $('limitsList');
+    if (!listEl) return;
+    const accMap = new Map((state.limitsData.accounts || []).map(a => [a.id, a]));
+    const nowSec = Math.floor(Date.now() / 1000);
+    listEl.querySelectorAll('.limit-win').forEach(row => {
+      const acc = accMap.get(row.dataset.accId);
+      if (!acc) return;
+      const weekly = row.dataset.winKey === 'week';
+      const weekRem = Number.isFinite(acc.week?.remaining) ? acc.week.remaining : 100;
+      const weekRst = Number(acc.week?.reset) || 0;
+      const weekBlocked = !weekly && weekRem <= 0.5 && (weekRst === 0 || weekRst > nowSec);
+      const st = computeLimitWinState(weekly ? acc.week : acc.five, nowSec, weekBlocked);
+
+      const pctEl = row.querySelector('[data-role="pct"]');
+      const cdEl = row.querySelector('[data-role="cd"]');
+      const dtEl = row.querySelector('[data-role="date"]');
+      const barEl = row.querySelector('[data-role="bar"]');
+      if (pctEl) { pctEl.textContent = st.pctText; pctEl.className = 'limit-win-pct' + (st.pctCls ? ' ' + st.pctCls : ''); }
+      if (cdEl) { cdEl.textContent = st.cdText; cdEl.className = 'limit-win-cd' + (st.cdCls ? ' ' + st.cdCls : ''); }
+      if (dtEl) dtEl.textContent = st.dateText;
+      if (barEl) { barEl.style.width = st.barPct + '%'; barEl.className = 'limit-bar-fill' + (st.barCls ? ' ' + st.barCls : ''); }
+    });
+  }
+
+  function startLimitsTicker() {
+    if (state.limitsTicker) return;
+    state.limitsTicker = setInterval(tickLimitsInPlace, 1000);
+  }
+
+  function stopLimitsTicker() {
+    if (state.limitsTicker) {
+      clearInterval(state.limitsTicker);
+      state.limitsTicker = null;
+    }
+  }
+
+  function renderLimits() {
+    const listEl = $('limitsList');
+    const syncTag = $('limitsSyncTag');
+    if (!listEl) return;
+    const accounts = state.limitsData.accounts || [];
+    if (syncTag) {
+      syncTag.textContent = accounts.length > 0 ? `Island X · ${accounts.length} акк.` : 'Island X · Live';
+    }
+
+    listEl.innerHTML = '';
+    if (accounts.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'task-empty';
+      empty.style.textAlign = 'center';
+      empty.style.padding = '28px 12px';
+      empty.textContent = state.syncConfig
+        ? 'Аккаунтов пока нет — нажми ↻ или «+ Аккаунт»'
+        : 'Подключи Sync или добавь аккаунт вручную';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const acc of accounts) {
+      const ico = getLimitIcon(acc.icon);
+      const card = document.createElement('div');
+      card.className = 'limit-card';
+
+      const head = document.createElement('div');
+      head.className = 'limit-card-head';
+
+      const hLeft = document.createElement('div');
+      hLeft.className = 'limit-head-left';
+
+      const icoBox = document.createElement('div');
+      icoBox.className = 'limit-ide-ico';
+      icoBox.style.color = ico.color;
+      icoBox.innerHTML = ico.svg;
+
+      const titles = document.createElement('div');
+      titles.className = 'limit-titles';
+      const nameEl = document.createElement('div');
+      nameEl.className = 'limit-acc-name';
+      nameEl.textContent = acc.account || 'Аккаунт';
+      const svcRow = document.createElement('div');
+      svcRow.className = 'limit-svc-row';
+      const svcEl = document.createElement('span');
+      svcEl.className = 'limit-svc-name';
+      svcEl.textContent = acc.service || ico.name;
+      svcRow.appendChild(svcEl);
+      if (acc.manual === false) {
+        const autoTag = document.createElement('span');
+        autoTag.className = 'limit-auto-tag';
+        autoTag.textContent = acc.plan ? `AUTO · ${acc.plan}` : 'AUTO';
+        svcRow.appendChild(autoTag);
+      }
+      titles.append(nameEl, svcRow);
+      hLeft.append(icoBox, titles);
+      head.appendChild(hLeft);
+
+      if (acc.manual !== false) {
+        const hActs = document.createElement('div');
+        hActs.className = 'limit-head-acts';
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'limit-edit-btn';
+        editBtn.setAttribute('aria-label', 'Редактировать');
+        editBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>';
+        editBtn.addEventListener('click', () => openLimitModal(acc));
+        hActs.appendChild(editBtn);
+        head.appendChild(hActs);
+      }
+
+      const weekRem = Number.isFinite(acc.week?.remaining) ? acc.week.remaining : 100;
+      const weekRst = Number(acc.week?.reset) || 0;
+      const weekBlocked = weekRem <= 0.5 && (weekRst === 0 || weekRst > nowSec);
+
+      const wins = document.createElement('div');
+      wins.className = 'limit-windows';
+      wins.append(
+        buildLimitWinEl(acc, false, nowSec, weekBlocked),
+        buildLimitWinEl(acc, true, nowSec, false)
+      );
+
+      card.append(head, wins);
+      listEl.appendChild(card);
+    }
+  }
+
+  function renderLimitIconPicker() {
+    const picker = $('limIconPicker');
+    if (!picker) return;
+    picker.innerHTML = '';
+    for (const ic of LIMIT_ICONS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'limit-icon-opt' + (limSelectedIcon === ic.id ? ' active' : '');
+      if (limSelectedIcon === ic.id) b.style.color = ic.color;
+      b.innerHTML = `${ic.svg}<span>${ic.short}</span>`;
+      b.addEventListener('click', () => {
+        const prev = getLimitIcon(limSelectedIcon);
+        const curSvc = ($('limServiceIn').value || '').trim().toLowerCase();
+        limSelectedIcon = ic.id;
+        if (!curSvc || LIMIT_DEFAULT_SVCS.has(curSvc) || curSvc === prev.name.toLowerCase()) {
+          $('limServiceIn').value = ic.id === 'other' ? '' : ic.name;
+        }
+        renderLimitIconPicker();
+      });
+      picker.appendChild(b);
+    }
+  }
+
+  function openLimitModal(acc) {
+    limEditingId = acc ? acc.id : null;
+    limSelectedIcon = acc ? getLimitIcon(acc.icon).id : 'antigravity';
+    $('limModalTitle').textContent = acc ? 'Редактировать аккаунт' : 'Новый аккаунт';
+    $('limDeleteBtn').classList.toggle('hidden', !acc);
+    $('limModalErr').classList.add('hidden');
+    $('limModalErr').textContent = '';
+
+    $('limAccountIn').value = acc ? (acc.account || '') : '';
+    $('limServiceIn').value = acc ? (acc.service || getLimitIcon(limSelectedIcon).name) : getLimitIcon(limSelectedIcon).name;
+    $('limFivePctIn').value = acc && Number.isFinite(acc.five?.remaining) ? Math.round(acc.five.remaining) : 100;
+    $('limFiveResetIn').value = acc && acc.five?.reset > 0 ? formatLimitDateInput(acc.five.reset) : '';
+    $('limWeekPctIn').value = acc && Number.isFinite(acc.week?.remaining) ? Math.round(acc.week.remaining) : 100;
+    $('limWeekResetIn').value = acc && acc.week?.reset > 0 ? formatLimitDateInput(acc.week.reset) : '';
+
+    renderLimitIconPicker();
+    $('limitEditModal').classList.remove('hidden');
+  }
+
+  function closeLimitModal() {
+    $('limitEditModal')?.classList.add('hidden');
+    limEditingId = null;
+  }
+
+  function submitLimitModal() {
+    const account = $('limAccountIn').value.trim();
+    const service = $('limServiceIn').value.trim() || getLimitIcon(limSelectedIcon).name;
+    const errEl = $('limModalErr');
+    if (!account) {
+      errEl.textContent = 'Укажи название аккаунта';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    const fivePct = Math.max(0, Math.min(100, Math.round(Number($('limFivePctIn').value === '' ? 100 : $('limFivePctIn').value))));
+    const weekPct = Math.max(0, Math.min(100, Math.round(Number($('limWeekPctIn').value === '' ? 100 : $('limWeekPctIn').value))));
+    if (!Number.isFinite(fivePct) || !Number.isFinite(weekPct)) {
+      errEl.textContent = 'Проценты от 0 до 100';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    const fiveRst = parseLimitDateInput($('limFiveResetIn').value);
+    if (!fiveRst.ok) {
+      errEl.textContent = '5ч: ' + fiveRst.error;
+      errEl.classList.remove('hidden');
+      return;
+    }
+    const weekRst = parseLimitDateInput($('limWeekResetIn').value);
+    if (!weekRst.ok) {
+      errEl.textContent = '7д: ' + weekRst.error;
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const id = limEditingId || `m-${nowSec}-${Math.random().toString(36).slice(2, 7)}`;
+    const clean = {
+      id,
+      manual: true,
+      icon: limSelectedIcon,
+      service,
+      account,
+      observed: nowSec,
+      five: { remaining: fivePct, reset: fiveRst.ts },
+      week: { remaining: weekPct, reset: weekRst.ts }
+    };
+
+    const list = state.limitsData.accounts || (state.limitsData.accounts = []);
+    const idx = list.findIndex(a => a.id === id);
+    if (idx >= 0) list[idx] = clean;
+    else list.push(clean);
+    state.limitsData.deletedIds = (state.limitsData.deletedIds || []).filter(d => d.toLowerCase() !== id.toLowerCase());
+
+    closeLimitModal();
+    markLimitsDirty();
+    renderLimits();
+    showToast('Аккаунт сохранён');
   }
 
   function renderProjectsList() {
@@ -1585,13 +2226,14 @@
       head.append(title, tag);
       card.appendChild(head);
 
-      if (note.url && note.url.trim()) {
+      const safeHref = normalizeUrl(note.url);
+      if (safeHref) {
         const a = document.createElement('a');
         a.className = 'vault-card-url';
-        a.href = normalizeUrl(note.url);
+        a.href = safeHref;
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
-        a.textContent = note.url.trim();
+        a.textContent = safeHref;
         card.appendChild(a);
       }
 
@@ -1694,7 +2336,7 @@
     let title = 'Не подключено';
     let sub = 'Вставь код 0N1SYNC:... из 0N1 Hub на ПК';
 
-    const pendingCount = (state.dirtyHub ? 1 : 0) + (state.dirtyVault ? 1 : 0) + state.pendingUploads.length;
+    const pendingCount = (state.dirtyHub ? 1 : 0) + (state.dirtyVault ? 1 : 0) + (state.dirtyLimits ? 1 : 0) + state.pendingUploads.length;
 
     if (!state.syncConfig) {
       dotCls = '';
@@ -1734,8 +2376,9 @@
     }
 
     const pCnt = (state.hubData.projects || []).length;
+    const lCnt = (state.limitsData.accounts || []).length;
     const nCnt = (state.vaultData.notes || []).length;
-    stats.textContent = `Проектов: ${pCnt} · Заметок: ${nCnt}` + (pendingCount > 0 ? ` · В очереди: ${pendingCount}` : '');
+    stats.textContent = `Проектов: ${pCnt} · Лимитов: ${lCnt} · Заметок: ${nCnt}` + (pendingCount > 0 ? ` · В очереди: ${pendingCount}` : '');
 
     if (state.lastSyncError) {
       errBox.textContent = state.lastSyncError;
@@ -1773,12 +2416,14 @@
     const isTypingInCard = active && (active.isContentEditable || active.tagName === 'TEXTAREA' || active.tagName === 'INPUT');
     if (state.view === 'projects') renderProjectsList();
     else if (state.view === 'detail' && !isTypingInCard) renderDetail();
+    else if (state.view === 'limits') renderLimits();
     else if (state.view === 'vault' && !isTypingInCard) renderVault();
   }
 
   function renderAll() {
     renderProjectsList();
     if (state.view === 'detail') renderDetail();
+    renderLimits();
     renderVault();
     updateSyncIndicators();
   }
@@ -1793,12 +2438,53 @@
         state.selectedId = null;
         renderProjectsList();
         setView('projects');
+      } else if (v === 'limits') {
+        renderLimits();
+        setView('limits');
       } else if (v === 'vault') {
         renderVault();
         setView('vault');
       } else if (v === 'sync') {
         updateSyncIndicators();
         setView('sync');
+      }
+    });
+  });
+
+  // Limits Modal & Toolbar Events
+  $('openAddLimitBtn')?.addEventListener('click', () => openLimitModal(null));
+  $('limCancelBtn')?.addEventListener('click', closeLimitModal);
+  $('limSaveBtn')?.addEventListener('click', submitLimitModal);
+  $('limDeleteBtn')?.addEventListener('click', () => {
+    if (!limEditingId) return;
+    if (!confirm('Удалить этот аккаунт из лимитов (и из Island X)?')) return;
+    state.limitsData.accounts = (state.limitsData.accounts || []).filter(a => a.id !== limEditingId);
+    state.limitsData.deletedIds = state.limitsData.deletedIds || [];
+    if (!state.limitsData.deletedIds.includes(limEditingId)) state.limitsData.deletedIds.push(limEditingId);
+    closeLimitModal();
+    markLimitsDirty();
+    renderLimits();
+    showToast('Аккаунт удалён');
+  });
+  $('limitEditModal')?.addEventListener('click', e => {
+    if (e.target === $('limitEditModal')) closeLimitModal();
+  });
+  $('limitEditModal')?.querySelectorAll('[data-lim-pct]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const [winKey, val] = btn.dataset.limPct.split(':');
+      if (winKey === 'five') $('limFivePctIn').value = val;
+      else $('limWeekPctIn').value = val;
+    });
+  });
+  $('limitEditModal')?.querySelectorAll('[data-lim-rst]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const [winKey, mode] = btn.dataset.limRst.split(':');
+      const target = winKey === 'five' ? $('limFiveResetIn') : $('limWeekResetIn');
+      if (mode === 'clear') {
+        target.value = '';
+      } else {
+        const delta = winKey === 'five' ? 5 * 3600 : 7 * 86400;
+        target.value = formatLimitDateInput(Math.floor(Date.now() / 1000) + delta);
       }
     });
   });
@@ -2063,8 +2749,12 @@
 
   $('vaultAddBtn').addEventListener('click', () => {
     const titleRaw = $('vaultNewTitle').value.trim();
-    const urlRaw = normalizeUrl($('vaultNewUrl').value);
-    const bodyRaw = $('vaultNewBody').value.trim();
+    const rawUrlInput = $('vaultNewUrl').value.trim();
+    const urlRaw = normalizeUrl(rawUrlInput);
+    let bodyRaw = $('vaultNewBody').value.trim();
+    if (rawUrlInput && !urlRaw) {
+      bodyRaw = bodyRaw ? (rawUrlInput + '\n' + bodyRaw) : rawUrlInput;
+    }
     const media = [...state.draftVaultMedia];
 
     if (!titleRaw && !urlRaw && !bodyRaw && media.length === 0) {
@@ -2236,6 +2926,7 @@
   async function bootstrap() {
     runBootAnimation();
     initScrambleSignature($('scrambleSignProj'));
+    initScrambleSignature($('scrambleSignLimits'));
     initScrambleSignature($('scrambleSignVault'));
     initScrambleSignature($('scrambleSignSync'));
 
@@ -2256,11 +2947,12 @@
 
     // Restore offline state from IndexedDB
     try {
-      const [cfg, pass, hub, vault, dirty, pend, lastAt] = await Promise.all([
+      const [cfg, pass, hub, vault, limits, dirty, pend, lastAt] = await Promise.all([
         DB.get('kv', 'syncConfig'),
         DB.get('kv', 'vaultPassphrase'),
         DB.get('kv', 'hubData'),
         DB.get('kv', 'vaultData'),
+        DB.get('kv', 'limitsData'),
         DB.get('kv', 'dirty'),
         DB.get('kv', 'pendingUploads'),
         DB.get('kv', 'lastSyncAt')
@@ -2284,8 +2976,18 @@
         } catch { }
       }
       if (hub && Array.isArray(hub.projects)) state.hubData = hub;
-      if (vault && Array.isArray(vault.notes)) state.vaultData = vault;
-      if (dirty) { state.dirtyHub = !!dirty.hub; state.dirtyVault = !!dirty.vault; }
+      if (vault && Array.isArray(vault.notes)) {
+        let healed = false;
+        vault.notes.forEach(n => { if (sanitizeVaultNote(n)) healed = true; });
+        state.vaultData = vault;
+        if (healed) state.dirtyVault = true;
+      }
+      if (limits && Array.isArray(limits.accounts)) state.limitsData = limits;
+      if (dirty) {
+        state.dirtyHub = !!dirty.hub;
+        state.dirtyVault = state.dirtyVault || !!dirty.vault;
+        state.dirtyLimits = !!dirty.limits;
+      }
       if (Array.isArray(pend)) state.pendingUploads = pend;
       if (lastAt) state.lastSyncAt = lastAt;
     } catch { }
