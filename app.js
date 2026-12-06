@@ -2179,7 +2179,7 @@
       await saveLocalCache(['pushState']);
       updatePushUi();
 
-      reg.showNotification('✦ 0N1 Hub · Уведомления включены', {
+      reg.showNotification('✦ Уведомления включены', {
         body: 'Сообщу, как только сбросится 5ч или 7д лимит',
         icon: './icons/icon-180.png?v=3',
         badge: './icons/icon-180.png?v=3',
@@ -2272,7 +2272,7 @@
       const ico = getLimitIcon(acc.icon);
       const svc = (acc.service || ico.name || 'AI').trim();
       const name = (acc.account || '').trim();
-      const label = (!name || name.toLowerCase() === svc.toLowerCase()) ? svc : `${svc} · ${name}`;
+      const label = name || svc;
 
       const weekRst = Number(acc.week?.reset) || 0;
       const weekRem = Number.isFinite(acc.week?.remaining) ? acc.week.remaining : 100;
