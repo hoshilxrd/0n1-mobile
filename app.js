@@ -158,7 +158,11 @@
     blobUrls: new Map(),      // full-res / video LRU (max 20)
     thumbUrls: new Map(),     // lightweight 240px thumbnails
     inflightMedia: new Map(),
-    inflightThumbs: new Map()
+    inflightThumbs: new Map(),
+    vapidPublicKey: '',
+    pushSub: null,            // { enabled, endpoint, p256dh, auth, updatedAt, testRequestedAt, device }
+    dirtyPushSub: false,
+    notifiedResets: []
   };
 
   let toastTimer = null;
@@ -986,7 +990,7 @@
   }
 
   async function saveLocalCache(keys = null) {
-    const targetKeys = keys || ['hubData', 'vaultData', 'limitsData', 'dirty', 'pendingUploads', 'lastSyncAt', 'syncMeta'];
+    const targetKeys = keys || ['hubData', 'vaultData', 'limitsData', 'dirty', 'pendingUploads', 'lastSyncAt', 'syncMeta', 'pushState'];
     const entries = [];
     for (const k of targetKeys) {
       if (k === 'hubData') entries.push(['hubData', state.hubData]);
@@ -996,6 +1000,7 @@
       else if (k === 'pendingUploads') entries.push(['pendingUploads', state.pendingUploads]);
       else if (k === 'lastSyncAt') entries.push(['lastSyncAt', state.lastSyncAt]);
       else if (k === 'syncMeta') entries.push(['syncMeta', { lastHeadEtag: state.lastHeadEtag, lastHeadSha: state.lastHeadSha, fileEtags: state.fileEtags }]);
+      else if (k === 'pushState') entries.push(['pushState', { vapidPublicKey: state.vapidPublicKey, pushSub: state.pushSub, dirtyPushSub: state.dirtyPushSub, notifiedResets: state.notifiedResets }]);
     }
     if (entries.length > 0) await DB.setMany('kv', entries);
   }
@@ -1095,11 +1100,29 @@
 
       // 1. Pull remote files in parallel using ETag conditional GET (304 = 0 parse / 0 PBKDF2!)
       const useEtag = !manual;
-      const [remHubRes, remVaultRes, remLimitsRes] = await Promise.all([
+      const wantPushCfg = !state.vapidPublicKey || manual;
+      const [remHubRes, remVaultRes, remLimitsRes, remPushCfgRes] = await Promise.all([
         ghGetText(repo, token, 'sync/hub-data.json', useEtag ? state.fileEtags['sync/hub-data.json'] : null),
         ghGetText(repo, token, 'sync/private-vault.json', useEtag ? state.fileEtags['sync/private-vault.json'] : null),
-        ghGetText(repo, token, 'sync/ai-limits.json', useEtag ? state.fileEtags['sync/ai-limits.json'] : null)
+        ghGetText(repo, token, 'sync/ai-limits.json', useEtag ? state.fileEtags['sync/ai-limits.json'] : null),
+        wantPushCfg
+          ? ghGetText(repo, token, 'sync/push-config.json', useEtag ? state.fileEtags['sync/push-config.json'] : null).catch(() => ({ notModified: true, text: null, sha: null, etag: null }))
+          : Promise.resolve({ notModified: true, text: null, sha: null, etag: null })
       ]);
+
+      let pushStateChanged = false;
+      if (remPushCfgRes && !remPushCfgRes.notModified && remPushCfgRes.text) {
+        try {
+          const pcfg = JSON.parse(remPushCfgRes.text);
+          if (pcfg && pcfg.vapidPublicKey && pcfg.vapidPublicKey !== state.vapidPublicKey) {
+            state.vapidPublicKey = String(pcfg.vapidPublicKey).trim();
+            pushStateChanged = true;
+          }
+          if (remPushCfgRes.sha) {
+            state.fileEtags['sync/push-config.json'] = { etag: remPushCfgRes.etag, sha: remPushCfgRes.sha };
+          }
+        } catch { }
+      }
 
       const remoteHub = remHubRes.notModified ? null : (remHubRes.text ? JSON.parse(remHubRes.text) : null);
 
@@ -1269,6 +1292,19 @@
         ));
       }
 
+      // Push iPhone Web Push subscription (encrypted when E2E passphrase is enabled)
+      if (state.dirtyPushSub && state.pushSub && vaultUnlocked) {
+        try {
+          const curSubMeta = await ghGetText(repo, token, 'sync/push-sub.json').catch(() => ({ sha: null }));
+          const plainSub = JSON.stringify(state.pushSub, null, 2);
+          const wireSub = pass ? await VaultCrypto.encryptJson(plainSub, pass) : plainSub;
+          const bytesSub = new TextEncoder().encode(wireSub);
+          await ghPutBytes(repo, token, 'sync/push-sub.json', bytesSub, curSubMeta.sha, pass ? 'Sync encrypted push-sub from iPhone' : 'Sync push-sub from iPhone');
+          state.dirtyPushSub = false;
+          pushStateChanged = true;
+        } catch { }
+      }
+
       const hubUiChanged = normHub(mergedHub) !== prevHubNorm;
       const vaultUiChanged = vaultUnlocked && normVault(mergedVault) !== prevVaultNorm;
       const limitsUiChanged = limitsUnlocked && normLimits(mergedLimits) !== prevLimitsNorm;
@@ -1292,6 +1328,7 @@
         if (state.dirtyLimits) { state.dirtyLimits = false; keysToSave.push('dirty'); }
       }
       if (state.pendingUploads.length === 0) keysToSave.push('pendingUploads');
+      if (pushStateChanged) keysToSave.push('pushState');
 
       state.lastSyncAt = new Date().toISOString();
       state.lastSyncSummary = !vaultUnlocked
@@ -1309,6 +1346,7 @@
         (state.view === 'limits' && limitsUiChanged) ||
         (state.view === 'vault' && vaultUiChanged);
       if (activeChanged) renderActiveView();
+      checkLocalLimitResets();
       if (manual) showToast(vaultUnlocked ? 'Синхронизировано' : vaultLockError);
     } catch (err) {
       state.lastSyncError = err && err.message ? err.message : 'Ошибка синхронизации';
@@ -2012,6 +2050,276 @@
       if (st.barPct !== r.lastBar) { r.fill.style.transform = `scaleX(${(st.barPct / 100).toFixed(3)})`; r.lastBar = st.barPct; }
       if (st.barCls !== r.lastBarCls) { r.fill.className = 'limit-bar-fill' + (st.barCls ? ' ' + st.barCls : ''); r.lastBarCls = st.barCls; }
     }
+    checkLocalLimitResets();
+  }
+
+  // =========================================================
+  // 7C. iOS Web Push + Foreground Limit Reset Notifications
+  // =========================================================
+  function urlBase64ToUint8Array(base64String) {
+    const pad = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const b64 = (base64String + pad).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = atob(b64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  function arrayBufferToBase64Url(buf) {
+    if (!buf) return '';
+    return bytesToBase64(new Uint8Array(buf)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function isPushGrantedAndActive() {
+    return !!(
+      state.pushSub &&
+      state.pushSub.enabled &&
+      state.pushSub.endpoint &&
+      typeof Notification !== 'undefined' &&
+      Notification.permission === 'granted'
+    );
+  }
+
+  function updatePushUi() {
+    const active = isPushGrantedAndActive();
+    const bellBtn = $('limitsPushBtn');
+    if (bellBtn) {
+      bellBtn.classList.toggle('on', active);
+      bellBtn.title = active ? 'Уведомления о сбросах включены (тап — отключить)' : 'Включить уведомления о сбросах 5ч / 7д';
+    }
+    const badge = $('pushStatusBadge');
+    if (badge) {
+      badge.textContent = active ? 'вкл' : 'выкл';
+      badge.style.color = active ? 'var(--green)' : '';
+      badge.style.background = active ? 'var(--green-soft)' : '';
+    }
+    const toggleBtn = $('pushToggleBtn');
+    if (toggleBtn) {
+      toggleBtn.textContent = active ? 'Отключить' : 'Включить';
+    }
+    const testBtn = $('pushTestBtn');
+    if (testBtn) {
+      testBtn.classList.toggle('hidden', !active);
+    }
+  }
+
+  async function enablePushNotifications() {
+    if (!state.syncConfig) {
+      showToast('Сначала подключи Sync');
+      setView('sync');
+      return;
+    }
+    const supported = ('Notification' in window) && ('serviceWorker' in navigator) && ('PushManager' in window);
+    if (!supported) {
+      const isStandalone = window.matchMedia('(display-mode: standalone)').matches || !!navigator.standalone;
+      showToast(isStandalone
+        ? 'Push-уведомления не поддерживаются в этом браузере'
+        : 'Добавь 0N1 Mobile на экран «Домой», чтобы включить push на iPhone');
+      return;
+    }
+
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        updatePushUi();
+        showToast('Разреши уведомления в Настройки → 0N1 Hub');
+        return;
+      }
+
+      if (!state.vapidPublicKey && navigator.onLine) {
+        const cfgRes = await ghGetText(state.syncConfig.repo, state.syncConfig.token, 'sync/push-config.json').catch(() => null);
+        if (cfgRes && cfgRes.text) {
+          try {
+            const parsed = JSON.parse(cfgRes.text);
+            if (parsed && parsed.vapidPublicKey) state.vapidPublicKey = String(parsed.vapidPublicKey).trim();
+          } catch { }
+        }
+      }
+
+      if (!state.vapidPublicKey) {
+        showToast('Открой 0N1 Hub v1.7.0 на ПК и нажми «Синхронизировать» один раз');
+        return;
+      }
+
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      const wantedKey = urlBase64ToUint8Array(state.vapidPublicKey);
+      if (sub && sub.options && sub.options.applicationServerKey) {
+        const curKeyB64 = arrayBufferToBase64Url(sub.options.applicationServerKey);
+        if (curKeyB64 !== state.vapidPublicKey) {
+          await sub.unsubscribe().catch(() => {});
+          sub = null;
+        }
+      }
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: wantedKey
+        });
+      }
+
+      const p256dh = arrayBufferToBase64Url(sub.getKey('p256dh'));
+      const auth = arrayBufferToBase64Url(sub.getKey('auth'));
+      if (!sub.endpoint || !p256dh || !auth) {
+        showToast('Не удалось получить ключи Apple Push');
+        return;
+      }
+
+      state.pushSub = {
+        enabled: true,
+        endpoint: sub.endpoint,
+        p256dh,
+        auth,
+        updatedAt: new Date().toISOString(),
+        testRequestedAt: '',
+        device: 'iPhone PWA'
+      };
+      state.dirtyPushSub = true;
+      seedExpiredResetKeys();
+      await saveLocalCache(['pushState']);
+      updatePushUi();
+
+      reg.showNotification('✦ 0N1 Hub · Уведомления включены', {
+        body: 'Сообщу, как только сбросится 5ч или 7д лимит',
+        icon: './icons/icon-180.png?v=3',
+        badge: './icons/icon-180.png?v=3',
+        tag: 'push-enabled',
+        data: { url: './?view=limits' }
+      }).catch(() => {});
+
+      showToast('Уведомления включены — сохраняю на ПК...');
+      if (navigator.onLine) {
+        if (state.syncing) scheduleSync(1200);
+        else await syncNow(false);
+      }
+    } catch (err) {
+      showToast('Ошибка push: ' + (err && err.message ? err.message : err));
+    }
+  }
+
+  async function disablePushNotifications() {
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) await sub.unsubscribe().catch(() => {});
+      }
+    } catch { }
+
+    state.pushSub = {
+      enabled: false,
+      endpoint: '',
+      p256dh: '',
+      auth: '',
+      updatedAt: new Date().toISOString(),
+      testRequestedAt: '',
+      device: 'iPhone PWA'
+    };
+    state.dirtyPushSub = true;
+    await saveLocalCache(['pushState']);
+    updatePushUi();
+    showToast('Уведомления отключены');
+    if (state.syncConfig && navigator.onLine) {
+      if (state.syncing) scheduleSync(1200);
+      else syncNow(false);
+    }
+  }
+
+  async function sendTestPushFromMobile() {
+    if (!isPushGrantedAndActive()) {
+      await enablePushNotifications();
+      return;
+    }
+    state.pushSub.testRequestedAt = new Date().toISOString();
+    state.dirtyPushSub = true;
+    await saveLocalCache(['pushState']);
+    showToast('Тест отправлен — push с ПК придёт за 5–20 сек');
+    if (state.syncConfig && navigator.onLine) {
+      if (state.syncing) scheduleSync(1200);
+      else await syncNow(false);
+    }
+  }
+
+  function makeResetBucketTag(accId, win, rst) {
+    const bucket = Math.floor(rst / 300);
+    return `limit-${String(accId || '').trim().toLowerCase()}-${win}-${bucket}`;
+  }
+
+  function seedExpiredResetKeys() {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const set = new Set(state.notifiedResets || []);
+    for (const acc of (state.limitsData.accounts || [])) {
+      const fRst = Number(acc.five?.reset) || 0;
+      const wRst = Number(acc.week?.reset) || 0;
+      if (fRst > 0 && fRst <= nowSec - 120) set.add(makeResetBucketTag(acc.id, 'five', fRst));
+      if (wRst > 0 && wRst <= nowSec - 120) set.add(makeResetBucketTag(acc.id, 'week', wRst));
+    }
+    state.notifiedResets = [...set].slice(-200);
+  }
+
+  function checkLocalLimitResets() {
+    if (!isPushGrantedAndActive() || !('serviceWorker' in navigator)) return;
+    const accounts = state.limitsData.accounts || [];
+    if (accounts.length === 0) return;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!Array.isArray(state.notifiedResets)) state.notifiedResets = [];
+    const seen = new Set(state.notifiedResets);
+    const due = [];
+
+    for (const acc of accounts) {
+      if (!acc || !acc.id) continue;
+      const ico = getLimitIcon(acc.icon);
+      const svc = (acc.service || ico.name || 'AI').trim();
+      const name = (acc.account || '').trim();
+      const label = (!name || name.toLowerCase() === svc.toLowerCase()) ? svc : `${svc} · ${name}`;
+
+      const weekRst = Number(acc.week?.reset) || 0;
+      const weekRem = Number.isFinite(acc.week?.remaining) ? acc.week.remaining : 100;
+      const weekBlocked = weekRem <= 0.5 && (weekRst === 0 || weekRst > nowSec);
+
+      if (weekRst > 0 && weekRst <= nowSec && (nowSec - weekRst) <= 10800) {
+        const tag = makeResetBucketTag(acc.id, 'week', weekRst);
+        if (!seen.has(tag)) {
+          seen.add(tag);
+          due.push({
+            tag,
+            title: `✦ ${label} — недельный сброс`,
+            body: '7-дневный лимит снова 100% — можно возвращаться в работу'
+          });
+        }
+      }
+
+      const fiveRst = Number(acc.five?.reset) || 0;
+      if (!weekBlocked && fiveRst > 0 && fiveRst <= nowSec && (nowSec - fiveRst) <= 10800) {
+        const tag = makeResetBucketTag(acc.id, 'five', fiveRst);
+        if (!seen.has(tag)) {
+          seen.add(tag);
+          due.push({
+            tag,
+            title: `⚡ ${label} — 5ч сброшен`,
+            body: '5-часовой лимит обновился до 100%'
+          });
+        }
+      }
+    }
+
+    if (due.length === 0) return;
+    state.notifiedResets = [...seen].slice(-200);
+    scheduleSaveCache(['pushState'], 200);
+
+    navigator.serviceWorker.ready.then(reg => {
+      for (const item of due) {
+        reg.showNotification(item.title, {
+          body: item.body,
+          icon: './icons/icon-180.png?v=3',
+          badge: './icons/icon-180.png?v=3',
+          tag: item.tag,
+          renotify: false,
+          data: { url: './?view=limits' }
+        }).catch(() => {});
+      }
+    }).catch(() => {});
   }
 
   function startLimitsTicker() {
@@ -2827,7 +3135,7 @@
     let title = 'Не подключено';
     let sub = 'Вставь код 0N1SYNC:... из 0N1 Hub на ПК';
 
-    const pendingCount = (state.dirtyHub ? 1 : 0) + (state.dirtyVault ? 1 : 0) + (state.dirtyLimits ? 1 : 0) + state.pendingUploads.length;
+    const pendingCount = (state.dirtyHub ? 1 : 0) + (state.dirtyVault ? 1 : 0) + (state.dirtyLimits ? 1 : 0) + (state.dirtyPushSub ? 1 : 0) + state.pendingUploads.length;
 
     if (!state.syncConfig) {
       dotCls = '';
@@ -2895,6 +3203,7 @@
     if (clrPassBtn) {
       clrPassBtn.classList.toggle('hidden', !state.vaultPassphrase);
     }
+    updatePushUi();
   }
 
   function renderActiveView() {
@@ -3402,6 +3711,16 @@
     installQuickBtn.addEventListener('click', () => downloadShortcutFile('0N1-Quick.shortcut', '0N1 Quick.shortcut', '0N1 Quick', installQuickBtn));
   }
 
+  $('limitsPushBtn')?.addEventListener('click', () => {
+    if (isPushGrantedAndActive()) disablePushNotifications();
+    else enablePushNotifications();
+  });
+  $('pushToggleBtn')?.addEventListener('click', () => {
+    if (isPushGrantedAndActive()) disablePushNotifications();
+    else enablePushNotifications();
+  });
+  $('pushTestBtn')?.addEventListener('click', () => sendTestPushFromMobile());
+
   const hardReloadBtn = $('hardReloadBtn');
   if (hardReloadBtn) {
     hardReloadBtn.addEventListener('click', async () => {
@@ -3436,9 +3755,11 @@
     if (state.view === 'limits') {
       tickLimitsInPlace();
       startLimitsTicker();
+    } else {
+      checkLocalLimitResets();
     }
     if (state.syncConfig && navigator.onLine && !state.syncing) {
-      const hasLocalDirty = state.dirtyHub || state.dirtyVault || state.dirtyLimits || state.pendingUploads.length > 0;
+      const hasLocalDirty = state.dirtyHub || state.dirtyVault || state.dirtyLimits || state.dirtyPushSub || state.pendingUploads.length > 0;
       if (hasLocalDirty || await checkRemoteHeadChanged(false)) {
         syncNow(false);
       }
@@ -3453,8 +3774,9 @@
     const shareUrl = params.get('share_url') || params.get('url') || '';
     const shareTitle = params.get('share_title') || params.get('title') || '';
     const shareText = params.get('share_text') || params.get('text') || '';
+    const initialViewParam = (params.get('view') || '').toLowerCase();
 
-    runBootAnimation(!!(shareUrl || shareTitle || shareText));
+    runBootAnimation(!!(shareUrl || shareTitle || shareText || initialViewParam));
 
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
       const hadController = !!navigator.serviceWorker.controller;
@@ -3463,6 +3785,11 @@
         if (!hadController || swReloading) return;
         swReloading = true;
         location.reload();
+      });
+      navigator.serviceWorker.addEventListener('message', e => {
+        if (e.data && e.data.type === 'openLimits') {
+          setView('limits');
+        }
       });
       navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
         let lastSwCheck = Date.now();
@@ -3477,7 +3804,7 @@
 
     // Restore offline state in ONE single IndexedDB transaction (instead of 8!)
     try {
-      const kv = await DB.getMany('kv', ['syncConfig', 'vaultPassphrase', 'hubData', 'vaultData', 'limitsData', 'dirty', 'pendingUploads', 'lastSyncAt', 'syncMeta']);
+      const kv = await DB.getMany('kv', ['syncConfig', 'vaultPassphrase', 'hubData', 'vaultData', 'limitsData', 'dirty', 'pendingUploads', 'lastSyncAt', 'syncMeta', 'pushState']);
       const cfg = kv.syncConfig;
       const pass = kv.vaultPassphrase;
       const hub = kv.hubData;
@@ -3487,6 +3814,7 @@
       const pend = kv.pendingUploads;
       const lastAt = kv.lastSyncAt;
       const syncMeta = kv.syncMeta;
+      const pushSt = kv.pushState;
 
       if (pass && typeof pass === 'string') {
         state.vaultPassphrase = pass;
@@ -3525,9 +3853,16 @@
         if (syncMeta.lastHeadSha) state.lastHeadSha = syncMeta.lastHeadSha;
         if (syncMeta.fileEtags && typeof syncMeta.fileEtags === 'object') state.fileEtags = syncMeta.fileEtags;
       }
+      if (pushSt && typeof pushSt === 'object') {
+        if (pushSt.vapidPublicKey) state.vapidPublicKey = pushSt.vapidPublicKey;
+        if (pushSt.pushSub) state.pushSub = pushSt.pushSub;
+        state.dirtyPushSub = !!pushSt.dirtyPushSub;
+        if (Array.isArray(pushSt.notifiedResets)) state.notifiedResets = pushSt.notifiedResets;
+      }
     } catch { }
 
     updateSyncIndicators();
+    updatePushUi();
 
     // Render ONLY the initial active tab (zero eager hidden-tab DOM or media fetches!)
     if (shareUrl || shareTitle || shareText) {
@@ -3541,13 +3876,16 @@
       showToast('Ссылка подставлена — нажми «Сохранить»');
     } else if (!state.syncConfig) {
       setView('sync', true);
+    } else if (initialViewParam === 'limits') {
+      setView('limits', true);
+      try { history.replaceState(null, '', location.pathname); } catch { }
     } else {
       setView('projects', true);
     }
 
     startLiveSyncLoop();
     if (state.syncConfig && navigator.onLine) {
-      const hasLocalDirty = state.dirtyHub || state.dirtyVault || state.dirtyLimits || state.pendingUploads.length > 0;
+      const hasLocalDirty = state.dirtyHub || state.dirtyVault || state.dirtyLimits || state.dirtyPushSub || state.pendingUploads.length > 0;
       if (hasLocalDirty || !state.lastHeadSha) {
         syncNow(false);
       } else {
