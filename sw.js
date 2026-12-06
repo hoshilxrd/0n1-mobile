@@ -1,9 +1,9 @@
-const CACHE_NAME = '0n1-mobile-shell-v12';
+const CACHE_NAME = '0n1-mobile-shell-v13';
 const SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=12',
-  './app.js?v=12',
+  './styles.css?v=13',
+  './app.js?v=13',
   './manifest.webmanifest',
   './fonts/inter-cyrillic.woff2',
   './fonts/inter-latin.woff2',
@@ -86,12 +86,12 @@ self.addEventListener('push', event => {
       data = event.data.json();
     } catch {
       try {
-        data = { title: '0N1 Hub', body: event.data.text() };
+        data = { title: 'Уведомление', body: event.data.text() };
       } catch { }
     }
   }
 
-  const title = data.title || '⚡ 0N1 Hub — Лимит сброшен';
+  const title = data.title || '⚡ Лимит сброшен';
   const body = data.body || 'Лимит обновился до 100% — можно работать!';
   const tag = data.tag || ('0n1-limit-' + Date.now());
   const url = data.url || './?view=limits';
