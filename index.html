@@ -13,7 +13,7 @@
   <title>0N1 Hub</title>
   <link rel="preload" href="fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=9" />
+  <link rel="stylesheet" href="styles.css?v=10" />
 </head>
 <body>
   <!-- Fast Cinematic CMD Scramble Boot Screen (no password prompt, ~0.7s) -->
@@ -174,6 +174,22 @@
         </div>
       </section>
 
+      <!-- ==================== VIEW 1C: AI LIMITS ==================== -->
+      <section class="view-pane hidden" id="viewLimits">
+        <div class="limits-toolbar">
+          <div class="limits-toolbar-left">
+            <span class="tag-mono limits-sync-tag" id="limitsSyncTag">Island X · Live</span>
+          </div>
+          <button type="button" class="mini-add-btn" id="openAddLimitBtn">+ Аккаунт</button>
+        </div>
+
+        <div class="limits-list" id="limitsList"></div>
+
+        <div class="signature-row">
+          <div class="scramble-sign" id="scrambleSignLimits" role="button" tabindex="0"></div>
+        </div>
+      </section>
+
       <!-- ==================== VIEW 2: PERSONAL VAULT (NOTES) ==================== -->
       <section class="view-pane hidden" id="viewVault">
         <div class="search-wrap">
@@ -290,6 +306,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
         <span>Проекты</span>
       </button>
+      <button type="button" class="bnav-btn" data-view="limits">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+        <span>Лимиты</span>
+      </button>
       <button type="button" class="bnav-btn" data-view="vault">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
         <span>Заметки</span>
@@ -331,6 +351,78 @@
     </div>
   </div>
 
+  <!-- Add / Edit AI Limit Modal -->
+  <div class="modal-backdrop hidden" id="limitEditModal">
+    <div class="modal-box limit-modal-box">
+      <div class="limit-modal-head">
+        <div class="modal-title" id="limModalTitle">Новый аккаунт</div>
+        <button type="button" class="action-chip xs danger hidden" id="limDeleteBtn">Удалить</button>
+      </div>
+
+      <div class="modal-field">
+        <label>IDE / Сервис</label>
+        <div class="limit-icon-picker" id="limIconPicker"></div>
+      </div>
+
+      <div class="limit-two-col">
+        <div class="modal-field">
+          <label>Аккаунт</label>
+          <input class="vault-in" id="limAccountIn" type="text" placeholder="Основной, #2..." autocomplete="off" />
+        </div>
+        <div class="modal-field">
+          <label>Сервис</label>
+          <input class="vault-in" id="limServiceIn" type="text" placeholder="Antigravity..." autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="limit-win-editor">
+        <div class="limit-win-ed-head">
+          <span class="limit-win-ed-tag">5ч</span>
+          <div class="limit-quick-chips">
+            <button type="button" class="limit-q-chip" data-lim-pct="five:100">100%</button>
+            <button type="button" class="limit-q-chip" data-lim-pct="five:50">50%</button>
+            <button type="button" class="limit-q-chip" data-lim-pct="five:0">0%</button>
+            <button type="button" class="limit-q-chip" data-lim-rst="five:clear">Нет</button>
+            <button type="button" class="limit-q-chip" data-lim-rst="five:plus">+5ч</button>
+          </div>
+        </div>
+        <div class="limit-win-ed-grid">
+          <div class="limit-pct-wrap">
+            <input class="vault-in limit-mono-in" id="limFivePctIn" type="number" inputmode="numeric" min="0" max="100" step="1" placeholder="100" />
+            <span class="limit-pct-sfx">%</span>
+          </div>
+          <input class="vault-in limit-mono-in" id="limFiveResetIn" type="text" placeholder="ДД.ММ ЧЧ:ММ" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="limit-win-editor">
+        <div class="limit-win-ed-head">
+          <span class="limit-win-ed-tag">7д</span>
+          <div class="limit-quick-chips">
+            <button type="button" class="limit-q-chip" data-lim-pct="week:100">100%</button>
+            <button type="button" class="limit-q-chip" data-lim-pct="week:50">50%</button>
+            <button type="button" class="limit-q-chip" data-lim-pct="week:0">0%</button>
+            <button type="button" class="limit-q-chip" data-lim-rst="week:clear">Нет</button>
+            <button type="button" class="limit-q-chip" data-lim-rst="week:plus">+7д</button>
+          </div>
+        </div>
+        <div class="limit-win-ed-grid">
+          <div class="limit-pct-wrap">
+            <input class="vault-in limit-mono-in" id="limWeekPctIn" type="number" inputmode="numeric" min="0" max="100" step="1" placeholder="100" />
+            <span class="limit-pct-sfx">%</span>
+          </div>
+          <input class="vault-in limit-mono-in" id="limWeekResetIn" type="text" placeholder="ДД.ММ ЧЧ:ММ" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="sync-err hidden" id="limModalErr"></div>
+      <div class="modal-btns">
+        <button type="button" class="action-chip" id="limCancelBtn">Отмена</button>
+        <button type="button" class="btn-primary sm" id="limSaveBtn">Сохранить</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Media Lightbox (Photo + Video Player) -->
   <div class="modal-backdrop hidden" id="lightboxModal">
     <div class="lightbox-wrap">
@@ -343,6 +435,6 @@
   <!-- Toast Bar -->
   <div class="toast-bar hidden" id="toastBar"></div>
 
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>
