@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const MAX_VIDEO_BYTES = 22 * 1024 * 1024;
+  const MAX_VIDEO_BYTES = 24 * 1024 * 1024;
   const DEFAULT_CATS = ['Скиллы', 'Ссылки', 'Промпты', 'Разное'];
 
   const CAT_PALETTE = [
@@ -107,7 +107,9 @@
       updatedAt: new Date().toISOString(),
       projects: [],
       deletedTaskIds: [],
-      deletedProjectIds: []
+      deletedProjectIds: [],
+      quickNotes: [],
+      deletedQuickNoteIds: []
     },
     vaultData: {
       updatedAt: new Date().toISOString(),
@@ -124,6 +126,7 @@
     vaultActiveCat: 'Все',
     vaultComposerCat: 'Ссылки',
     vaultSearch: '',
+    qnSearch: '',
 
     draftTaskImages: { ideas: [], bugs: [] },
     draftVaultMedia: [],
@@ -152,7 +155,7 @@
     lastHeadEtag: null,
     lastHeadSha: null,
     fileEtags: {}, // { 'sync/hub-data.json': { etag, sha } }
-    viewDirty: { projects: true, limits: true, vault: true },
+    viewDirty: { projects: true, limits: true, vault: true, quickNotes: true },
     viewScrollTop: {},
     scramblePlayed: new Set(),
     blobUrls: new Map(),      // full-res / video LRU (max 20)
@@ -255,7 +258,7 @@
   }
 
   function playSignatureForView(v) {
-    const map = { projects: 'scrambleSignProj', limits: 'scrambleSignLimits', vault: 'scrambleSignVault', sync: 'scrambleSignSync' };
+    const map = { projects: 'scrambleSignProj', limits: 'scrambleSignLimits', vault: 'scrambleSignVault', quickNotes: 'scrambleSignQn', sync: 'scrambleSignSync' };
     const id = map[v];
     if (!id || state.scramblePlayed.has(id)) return;
     const el = $(id);
@@ -280,7 +283,7 @@
   }
 
   function isVideoPath(rel) {
-    return /\.(mp4|mov|webm|m4v)$/i.test(rel || '');
+    return /\.(mp4|mov|webm|m4v|mkv)$/i.test(rel || '');
   }
 
   function formatDateRu(iso) {
@@ -752,12 +755,49 @@
     return out;
   }
 
+  function mergeQuickNotesLists(localList, remoteList, delSet) {
+    const loc = localList || [];
+    const rem = remoteList || [];
+    const locMap = new Map(loc.filter(n => n && n.id).map(n => [String(n.id).toLowerCase(), n]));
+    const remMap = new Map(rem.filter(n => n && n.id).map(n => [String(n.id).toLowerCase(), n]));
+    const seen = new Set();
+    const out = [];
+
+    for (const rn of rem) {
+      const k = String(rn?.id || '').toLowerCase();
+      if (!k || delSet.has(k)) continue;
+      if (!locMap.has(k) && !seen.has(k)) { seen.add(k); out.push(rn); }
+    }
+    for (const ln of loc) {
+      const k = String(ln?.id || '').toLowerCase();
+      if (!k || delSet.has(k) || seen.has(k)) continue;
+      seen.add(k);
+      const rn = remMap.get(k);
+      if (rn) {
+        const remNewer = cmpIso(rn.updatedAt, ln.updatedAt) > 0;
+        const win = remNewer ? rn : ln;
+        const lose = remNewer ? ln : rn;
+        out.push({
+          id: win.id,
+          text: win.text || lose.text || '',
+          createdAt: win.createdAt || lose.createdAt || new Date().toISOString(),
+          updatedAt: maxIso(ln.updatedAt, rn.updatedAt)
+        });
+      } else {
+        out.push(ln);
+      }
+    }
+    return out;
+  }
+
   function mergeHubData(local, remote) {
     if (!remote) return local;
     const delTasks = mergeTombstones(local.deletedTaskIds, remote.deletedTaskIds, 300);
     const delProjs = mergeTombstones(local.deletedProjectIds, remote.deletedProjectIds, 200);
+    const delQuick = mergeTombstones(local.deletedQuickNoteIds, remote.deletedQuickNoteIds, 300);
     const delTaskSet = new Set(delTasks.map(s => s.toLowerCase()));
     const delProjSet = new Set(delProjs.map(s => s.toLowerCase()));
+    const delQuickSet = new Set(delQuick.map(s => s.toLowerCase()));
 
     const locMap = new Map((local.projects || []).map(p => [String(p.id || '').toLowerCase(), p]));
     const seen = new Set();
@@ -821,7 +861,9 @@
       settings: remote.settings || local.settings || {},
       projects: merged,
       deletedTaskIds: delTasks,
-      deletedProjectIds: delProjs
+      deletedProjectIds: delProjs,
+      quickNotes: mergeQuickNotesLists(local.quickNotes, remote.quickNotes, delQuickSet),
+      deletedQuickNoteIds: delQuick
     };
   }
 
@@ -928,16 +970,18 @@
     };
   }
 
-  async function drainRemoteInbox(repo, token) {
+  async function drainRemoteInbox(repo, token, allowVaultNotes = true) {
     const outNotes = [];
-    const toDelete = [];
+    const outQuickNotes = [];
+    const vaultToDelete = [];
+    const quickToDelete = [];
     const resp = await fetch(`https://api.github.com/repos/${repo}/contents/inbox`, {
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
       cache: 'no-store'
     });
-    if (resp.status === 404 || !resp.ok) return { outNotes, toDelete };
+    if (resp.status === 404 || !resp.ok) return { outNotes, outQuickNotes, vaultToDelete, quickToDelete };
     const items = await resp.json();
-    if (!Array.isArray(items)) return { outNotes, toDelete };
+    if (!Array.isArray(items)) return { outNotes, outQuickNotes, vaultToDelete, quickToDelete };
 
     for (const it of items) {
       if (!it.name || !it.name.toLowerCase().endsWith('.json') || !it.path) continue;
@@ -945,6 +989,23 @@
         const { text, sha } = await ghGetText(repo, token, it.path);
         if (!text) continue;
         const raw = JSON.parse(text);
+        const kindNorm = String(raw.kind || '').trim().toLowerCase();
+        if (kindNorm === 'quick_note' || kindNorm === 'quicknote' || kindNorm === 'ai_note' || String(it.name).toLowerCase().startsWith('qnote-')) {
+          const qText = String(raw.content || raw.title || '').trim();
+          if (qText) {
+            const nowIso = new Date().toISOString();
+            outQuickNotes.push({
+              id: uid('qn'),
+              text: qText,
+              createdAt: (raw.createdAt || '').trim() || nowIso,
+              updatedAt: nowIso
+            });
+          }
+          quickToDelete.push({ path: it.path, sha: sha || it.sha });
+          continue;
+        }
+        if (!allowVaultNotes) continue;
+
         const rawUrl = (raw.url || '').trim();
         const validUrl = normalizeUrl(rawUrl);
         let contentStr = (raw.content || '').trim();
@@ -983,10 +1044,10 @@
           }
         }
         outNotes.push(note);
-        toDelete.push({ path: it.path, sha: sha || it.sha });
+        vaultToDelete.push({ path: it.path, sha: sha || it.sha });
       } catch { }
     }
-    return { outNotes, toDelete };
+    return { outNotes, outQuickNotes, vaultToDelete, quickToDelete };
   }
 
   async function saveLocalCache(keys = null) {
@@ -1207,10 +1268,8 @@
         state.pendingUploads = remaining;
       }
 
-      // 3. Drain Apple Shortcuts inbox ONLY when vault is unlocked
-      const inboxRes = vaultUnlocked
-        ? await drainRemoteInbox(repo, token)
-        : { outNotes: [], toDelete: [] };
+      // 3. Drain Apple Shortcuts inbox (quick_note always; vault notes only when vault is unlocked)
+      const inboxRes = await drainRemoteInbox(repo, token, vaultUnlocked);
 
       const normHub = d => JSON.stringify({ ...d, updatedAt: '', devHubRoot: '' });
       const normVault = d => JSON.stringify({ ...d, updatedAt: '' });
@@ -1231,6 +1290,13 @@
         }
       }
 
+      if (inboxRes.outQuickNotes.length > 0) {
+        mergedHub.quickNotes = Array.isArray(mergedHub.quickNotes) ? mergedHub.quickNotes : [];
+        for (const qn of inboxRes.outQuickNotes) {
+          mergedHub.quickNotes.unshift(qn);
+        }
+      }
+
       if (vaultUnlocked && inboxRes.outNotes.length > 0) {
         for (const n of inboxRes.outNotes) {
           mergedVault.notes.unshift(n);
@@ -1244,7 +1310,7 @@
       const vaultRemoteChanged = !remVaultRes.notModified;
       const limitsRemoteChanged = !remLimitsRes.notModified;
 
-      const pushHub = state.dirtyHub || (hubRemoteChanged && (!remoteHub || normHub(remoteHub) !== normHub(mergedHub)));
+      const pushHub = state.dirtyHub || inboxRes.outQuickNotes.length > 0 || (hubRemoteChanged && (!remoteHub || normHub(remoteHub) !== normHub(mergedHub)));
       const vaultModeChanged = (!!pass && !remoteVaultWasEncrypted && (remVaultRes.sha || mergedVault.notes.length > 0))
         || (!pass && remoteVaultWasEncrypted);
       const pushVault = vaultUnlocked && (
@@ -1286,8 +1352,13 @@
         state.fileEtags['sync/ai-limits.json'] = { etag: remLimitsRes.etag, sha: remLimitsRes.sha, encrypted: remoteLimitsWasEncrypted };
       }
 
-      if (vaultUnlocked && inboxRes.toDelete.length > 0) {
-        await Promise.all(inboxRes.toDelete.map(del =>
+      if (inboxRes.quickToDelete.length > 0) {
+        await Promise.all(inboxRes.quickToDelete.map(del =>
+          ghDeleteFile(repo, token, del.path, del.sha, 'Processed quick note inbox item').catch(() => {})
+        ));
+      }
+      if (vaultUnlocked && inboxRes.vaultToDelete.length > 0) {
+        await Promise.all(inboxRes.vaultToDelete.map(del =>
           ghDeleteFile(repo, token, del.path, del.sha, 'Processed inbox item').catch(() => {})
         ));
       }
@@ -1311,7 +1382,13 @@
 
       const keysToSave = ['lastSyncAt', 'syncMeta'];
       if (state.hubEditGen === startHubGen) {
-        if (hubUiChanged) { state.hubData = mergedHub; state.viewDirty.projects = true; keysToSave.push('hubData'); }
+        if (hubUiChanged) {
+          state.hubData = mergedHub;
+          state.viewDirty.projects = true;
+          state.viewDirty.quickNotes = true;
+          keysToSave.push('hubData');
+          updateQuickNotesBadge();
+        }
         if (state.dirtyHub) { state.dirtyHub = false; keysToSave.push('dirty'); }
       }
       if (vaultUnlocked) {
@@ -1330,11 +1407,12 @@
       if (state.pendingUploads.length === 0) keysToSave.push('pendingUploads');
       if (pushStateChanged) keysToSave.push('pushState');
 
+      const totalInbox = inboxRes.outNotes.length + inboxRes.outQuickNotes.length;
       state.lastSyncAt = new Date().toISOString();
       state.lastSyncSummary = !vaultUnlocked
         ? vaultLockError
-        : (inboxRes.outNotes.length > 0
-          ? `Синхронизировано · +${inboxRes.outNotes.length} из Поделиться`
+        : (totalInbox > 0
+          ? `Синхронизировано · +${totalInbox} из Поделиться`
           : (pass ? 'E2E AES-256 · Всё актуально' : 'Всё актуально'));
 
       await saveLocalCache([...new Set(keysToSave)]);
@@ -1342,7 +1420,7 @@
 
       // Only re-render the CURRENTLY VISIBLE tab if ITS data actually changed!
       const activeChanged =
-        ((state.view === 'projects' || state.view === 'detail') && hubUiChanged) ||
+        ((state.view === 'projects' || state.view === 'detail' || state.view === 'quickNotes') && hubUiChanged) ||
         (state.view === 'limits' && limitsUiChanged) ||
         (state.view === 'vault' && vaultUiChanged);
       if (activeChanged) renderActiveView();
@@ -1523,10 +1601,10 @@
 
     if (isVid) {
       if (file.size > MAX_VIDEO_BYTES) {
-        showToast(`Видео больше 22 МБ (${(file.size / 1048576).toFixed(1)} МБ) — обрежь или кинь ссылкой`);
+        showToast(`Видео больше 24 МБ (${(file.size / 1048576).toFixed(1)} МБ) — обрежь или кинь ссылкой`);
         return null;
       }
-      const m = (file.name || '').match(/\.(mp4|mov|webm|m4v)$/i);
+      const m = (file.name || '').match(/\.(mp4|mov|webm|m4v|mkv)$/i);
       ext = m ? m[0].toLowerCase() : '.mp4';
     } else {
       const c = await compressImageFile(file);
@@ -1689,13 +1767,16 @@
     $('viewDetail').classList.toggle('hidden', v !== 'detail');
     $('viewLimits')?.classList.toggle('hidden', v !== 'limits');
     $('viewVault').classList.toggle('hidden', v !== 'vault');
+    $('viewQuickNotes')?.classList.toggle('hidden', v !== 'quickNotes');
     $('viewSync').classList.toggle('hidden', v !== 'sync');
 
     const inDetail = v === 'detail';
     $('backToListBtn').classList.toggle('hidden', !inDetail);
     $('topbarBrand').classList.toggle('hidden', inDetail);
+    $('topQuickNotesBtn')?.classList.toggle('hidden', inDetail);
+    $('topQuickNotesBtn')?.classList.toggle('active', v === 'quickNotes');
 
-    const titles = { projects: '0N1 Hub', limits: 'Лимиты AI', vault: 'Личные заметки', sync: 'Синхронизация' };
+    const titles = { projects: '0N1 Hub', limits: 'Лимиты AI', vault: 'Личные заметки', quickNotes: 'Квик-заметки', sync: 'Синхронизация' };
     if (titles[v]) $('topbarTitleText').textContent = titles[v];
 
     const navView = v === 'detail' ? 'projects' : v;
@@ -1712,6 +1793,7 @@
     if (v === 'projects' && state.viewDirty.projects) renderProjectsList();
     else if (v === 'limits' && state.viewDirty.limits) renderLimits();
     else if (v === 'vault' && state.viewDirty.vault) renderVault();
+    else if (v === 'quickNotes' && state.viewDirty.quickNotes) renderQuickNotes();
     else if (v === 'sync') updateSyncIndicators(true);
 
     if (v === 'limits') {
@@ -2024,12 +2106,41 @@
     return false;
   }
 
+  function updateLimitsWeekTotal(accounts, nowSec) {
+    const el = $('limitsWeekTotal');
+    if (!el) return;
+    const manualAccs = (accounts || []).filter(a => a && a.manual !== false);
+    if (manualAccs.length === 0) {
+      el.classList.add('hidden');
+      return;
+    }
+    let sum = 0;
+    for (const acc of manualAccs) {
+      const w = acc.week || {};
+      const rst = Number(w.reset) > 0 ? Math.floor(Number(w.reset)) : 0;
+      const rem = (rst > 0 && rst <= nowSec)
+        ? 100
+        : (Number.isFinite(w.remaining) ? Math.max(0, Math.min(100, Math.round(w.remaining))) : 100);
+      sum += rem;
+    }
+    const maxPct = manualAccs.length * 100;
+    const ratio = maxPct > 0 ? sum / maxPct : 1;
+    el.textContent = `7д · ${sum}%`;
+    el.title = `Сумма недельных (7д) лимитов по ${manualAccs.length} ручным акк. (из ${maxPct}%)`;
+    el.classList.remove('hidden', 'ok', 'low', 'zero');
+    if (sum <= 0) el.classList.add('zero');
+    else if (ratio <= 0.25) el.classList.add('low');
+    else el.classList.add('ok');
+  }
+
   function tickLimitsInPlace() {
     if (state.view !== 'limits' || document.visibilityState !== 'visible') return;
     const listEl = $('limitsList');
     if (!listEl) return;
-    const accMap = new Map((state.limitsData.accounts || []).map(a => [a.id, a]));
+    const accounts = state.limitsData.accounts || [];
+    const accMap = new Map(accounts.map(a => [a.id, a]));
     const nowSec = Math.floor(Date.now() / 1000);
+    updateLimitsWeekTotal(accounts, nowSec);
     const rows = listEl.querySelectorAll('.limit-win');
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
@@ -2345,9 +2456,11 @@
     const syncTag = $('limitsSyncTag');
     if (!listEl) return;
     const accounts = state.limitsData.accounts || [];
+    const nowSec = Math.floor(Date.now() / 1000);
     if (syncTag) {
       syncTag.textContent = accounts.length > 0 ? `Island X · ${accounts.length} акк.` : 'Island X · Live';
     }
+    updateLimitsWeekTotal(accounts, nowSec);
 
     listEl.innerHTML = '';
     if (accounts.length === 0) {
@@ -2362,7 +2475,6 @@
       return;
     }
 
-    const nowSec = Math.floor(Date.now() / 1000);
     const frag = document.createDocumentFragment();
     for (const acc of accounts) {
       const ico = getLimitIcon(acc.icon);
@@ -3206,14 +3318,107 @@
     updatePushUi();
   }
 
+  function updateQuickNotesBadge() {
+    const b = $('topQuickNotesBadge');
+    if (!b) return;
+    const cnt = (state.hubData.quickNotes || []).length;
+    b.textContent = String(cnt);
+    b.classList.toggle('hidden', cnt === 0);
+  }
+
+  function renderQuickNotes() {
+    state.viewDirty.quickNotes = false;
+    updateQuickNotesBadge();
+    const listEl = $('qnList');
+    if (!listEl) return;
+    const q = (state.qnSearch || '').trim().toLowerCase();
+    const notes = (state.hubData.quickNotes || []).filter(n => !q || String(n.text || '').toLowerCase().includes(q));
+    listEl.innerHTML = '';
+
+    if (notes.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'task-empty';
+      empty.style.textAlign = 'center';
+      empty.style.padding = '22px 12px';
+      empty.textContent = q ? 'Ничего не найдено' : 'Пока пусто — напиши быструю заметку выше';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const note of notes) {
+      const card = document.createElement('div');
+      card.className = 'qn-item';
+
+      const textEl = document.createElement('div');
+      textEl.className = 'qn-text';
+      textEl.textContent = note.text || '';
+      enableLazyEditable(textEl, () => {
+        const val = textEl.textContent.trim();
+        if (!val) {
+          state.hubData.quickNotes = (state.hubData.quickNotes || []).filter(x => x.id !== note.id);
+          state.hubData.deletedQuickNoteIds = state.hubData.deletedQuickNoteIds || [];
+          if (!state.hubData.deletedQuickNoteIds.includes(note.id)) state.hubData.deletedQuickNoteIds.push(note.id);
+          markHubDirty(null, 50);
+          renderQuickNotes();
+          return;
+        }
+        if (val !== note.text) {
+          note.text = val;
+          note.updatedAt = new Date().toISOString();
+          markHubDirty(null, 280);
+        }
+      });
+
+      const foot = document.createElement('div');
+      foot.className = 'qn-foot';
+
+      const dt = document.createElement('span');
+      dt.className = 'qn-date';
+      dt.textContent = formatRelDate(note.createdAt);
+
+      const acts = document.createElement('div');
+      acts.className = 'qn-acts';
+
+      const cpBtn = document.createElement('button');
+      cpBtn.type = 'button';
+      cpBtn.className = 'action-chip xs';
+      cpBtn.textContent = 'Копировать';
+      cpBtn.addEventListener('click', () => {
+        navigator.clipboard?.writeText(note.text || '').catch(() => {});
+        showToast('Скопировано');
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'action-chip xs danger';
+      delBtn.textContent = 'Удалить';
+      delBtn.addEventListener('click', () => {
+        state.hubData.quickNotes = (state.hubData.quickNotes || []).filter(x => x.id !== note.id);
+        state.hubData.deletedQuickNoteIds = state.hubData.deletedQuickNoteIds || [];
+        if (!state.hubData.deletedQuickNoteIds.includes(note.id)) state.hubData.deletedQuickNoteIds.push(note.id);
+        markHubDirty(null, 50);
+        renderQuickNotes();
+      });
+
+      acts.append(cpBtn, delBtn);
+      foot.append(dt, acts);
+      card.append(textEl, foot);
+      frag.appendChild(card);
+    }
+    listEl.appendChild(frag);
+  }
+
   function renderActiveView() {
     updateSyncIndicators();
+    updateQuickNotesBadge();
     const active = document.activeElement;
     const isTypingInCard = active && (active.isContentEditable || active.tagName === 'TEXTAREA' || active.tagName === 'INPUT');
     if (state.view === 'projects') renderProjectsList();
     else if (state.view === 'detail' && !isTypingInCard) renderDetail();
     else if (state.view === 'limits') renderLimits();
     else if (state.view === 'vault' && !isTypingInCard) renderVault();
+    else if (state.view === 'quickNotes' && !isTypingInCard) renderQuickNotes();
   }
 
   // =========================================================
@@ -3702,6 +3907,10 @@
     }
   }
 
+  const installNoteBtn = $('installNoteShortcutBtn');
+  if (installNoteBtn) {
+    installNoteBtn.addEventListener('click', () => downloadShortcutFile('0N1-Note.shortcut', '0N1 Note.shortcut', '0N1 Note', installNoteBtn));
+  }
   const installScBtn = $('installShortcutBtn');
   if (installScBtn) {
     installScBtn.addEventListener('click', () => downloadShortcutFile('0N1-Hub.shortcut', '0N1 Hub.shortcut', '0N1 Hub', installScBtn));
@@ -3710,6 +3919,38 @@
   if (installQuickBtn) {
     installQuickBtn.addEventListener('click', () => downloadShortcutFile('0N1-Quick.shortcut', '0N1 Quick.shortcut', '0N1 Quick', installQuickBtn));
   }
+
+  // Quick Notes Events
+  $('topQuickNotesBtn')?.addEventListener('click', () => {
+    if (state.view === 'quickNotes') setView('projects');
+    else {
+      setView('quickNotes');
+      setTimeout(() => $('qnNewInput')?.focus(), 40);
+    }
+  });
+  $('qnNewInput')?.addEventListener('input', e => autoSizeTextarea(e.target));
+  $('qnSearchInput')?.addEventListener('input', e => {
+    state.qnSearch = e.target.value || '';
+    renderQuickNotes();
+  });
+  $('qnAddBtn')?.addEventListener('click', () => {
+    const inp = $('qnNewInput');
+    const txt = (inp?.value || '').trim();
+    if (!txt) return;
+    const nowIso = new Date().toISOString();
+    state.hubData.quickNotes = Array.isArray(state.hubData.quickNotes) ? state.hubData.quickNotes : [];
+    state.hubData.quickNotes.unshift({
+      id: uid('qn'),
+      text: txt,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    });
+    inp.value = '';
+    autoSizeTextarea(inp);
+    markHubDirty(null, 50);
+    renderQuickNotes();
+    showToast('Сохранено для ИИ');
+  });
 
   $('limitsPushBtn')?.addEventListener('click', () => {
     if (isPushGrantedAndActive()) disablePushNotifications();
@@ -3833,7 +4074,11 @@
           if (ls) state.syncConfig = JSON.parse(ls);
         } catch { }
       }
-      if (hub && Array.isArray(hub.projects)) state.hubData = hub;
+      if (hub && Array.isArray(hub.projects)) {
+        hub.quickNotes = Array.isArray(hub.quickNotes) ? hub.quickNotes : [];
+        hub.deletedQuickNoteIds = Array.isArray(hub.deletedQuickNoteIds) ? hub.deletedQuickNoteIds : [];
+        state.hubData = hub;
+      }
       if (vault && Array.isArray(vault.notes)) {
         let healed = false;
         vault.notes.forEach(n => { if (sanitizeVaultNote(n)) healed = true; });
@@ -3863,6 +4108,7 @@
 
     updateSyncIndicators();
     updatePushUi();
+    updateQuickNotesBadge();
 
     // Render ONLY the initial active tab (zero eager hidden-tab DOM or media fetches!)
     if (shareUrl || shareTitle || shareText) {
