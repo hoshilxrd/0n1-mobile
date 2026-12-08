@@ -1824,7 +1824,15 @@
     state.view = v;
     document.body.classList.remove('kb-open');
     const sh = document.querySelector('.mobile-shell');
-    if (sh) { sh.style.height = ''; sh.style.minHeight = ''; sh.style.transform = ''; }
+    if (sh) {
+      sh.style.position = '';
+      sh.style.top = '';
+      sh.style.left = '';
+      sh.style.right = '';
+      sh.style.height = '';
+      sh.style.minHeight = '';
+      sh.style.transform = '';
+    }
     $('viewProjects').classList.toggle('hidden', v !== 'projects');
     $('viewDetail').classList.toggle('hidden', v !== 'detail');
     $('viewLimits')?.classList.toggle('hidden', v !== 'limits');
@@ -4429,67 +4437,95 @@
     }
   });
 
-  // One-handed gestures (Pull-to-Refresh, Edge-Swipe Back, Safe Keyboard Layout)
+  // One-handed gestures (Pull-to-Refresh, Edge-Swipe Back, Rock-Solid iOS Keyboard Layout)
   function setupMobileGestures() {
     const shell = document.querySelector('.mobile-shell');
-    const resetShellHeight = () => {
+    const isEditableEl = el => !!(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable));
+    let kbResetTimer = null;
+
+    const resetShellLayout = () => {
       document.body.classList.remove('kb-open');
       if (shell) {
+        shell.style.position = '';
+        shell.style.top = '';
+        shell.style.left = '';
+        shell.style.right = '';
         shell.style.height = '';
         shell.style.minHeight = '';
         shell.style.transform = '';
       }
       window.scrollTo(0, 0);
     };
+
     const fitShellAboveKeyboard = () => {
-      if (!document.body.classList.contains('kb-open') || !shell) return;
+      if (!shell || !document.body.classList.contains('kb-open')) return;
       const vv = window.visualViewport;
       if (!vv) return;
       const kbDelta = window.innerHeight - vv.height;
-      if (kbDelta > 100) {
-        // Fit shell strictly into visible area above keyboard so header & notes never scroll off-screen!
-        const h = Math.round(vv.height);
-        const top = Math.max(0, Math.round(vv.offsetTop));
-        shell.style.height = `${h}px`;
-        shell.style.minHeight = `${h}px`;
-        shell.style.transform = top ? `translate3d(0,${top}px,0)` : '';
-      } else {
-        resetShellHeight();
-      }
+      // If keyboard is still animating in (kbDelta <= 90), keep kb-open & WAIT for resize — NEVER reset early!
+      if (kbDelta <= 90) return;
+
+      const h = Math.round(vv.height);
+      const top = Math.max(0, Math.round(vv.offsetTop));
+      shell.style.position = 'fixed';
+      shell.style.top = `${top}px`;
+      shell.style.left = '0';
+      shell.style.right = '0';
+      shell.style.height = `${h}px`;
+      shell.style.minHeight = '0';
+      shell.style.transform = '';
     };
 
     if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', () => {
-        if (document.body.classList.contains('kb-open')) fitShellAboveKeyboard();
-        else resetShellHeight();
-      });
-      window.visualViewport.addEventListener('scroll', () => {
-        if (document.body.classList.contains('kb-open')) fitShellAboveKeyboard();
-      });
+      const onVvChange = () => {
+        const vv = window.visualViewport;
+        if (!vv) return;
+        const kbDelta = window.innerHeight - vv.height;
+        if (document.body.classList.contains('kb-open')) {
+          if (kbDelta > 90) {
+            fitShellAboveKeyboard();
+          } else if (!isEditableEl(document.activeElement)) {
+            resetShellLayout();
+          }
+        } else if (kbDelta <= 90 && shell && shell.style.height) {
+          resetShellLayout();
+        }
+      };
+      window.visualViewport.addEventListener('resize', onVvChange);
+      window.visualViewport.addEventListener('scroll', onVvChange);
     }
 
     document.addEventListener('focusin', e => {
       const t = e.target;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
-        document.body.classList.add('kb-open');
-        setTimeout(fitShellAboveKeyboard, 60);
-        setTimeout(fitShellAboveKeyboard, 260);
-      }
-    });
-    const clearKb = () => {
+      if (!isEditableEl(t)) return;
+      clearTimeout(kbResetTimer);
+      document.body.classList.add('kb-open');
+      // Wait for iOS keyboard animation to report visualViewport, never drop kb-open prematurely
+      setTimeout(fitShellAboveKeyboard, 80);
+      setTimeout(fitShellAboveKeyboard, 220);
       setTimeout(() => {
-        const a = document.activeElement;
-        const stillEditing = a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable);
-        if (!stillEditing) {
-          resetShellHeight();
-          setTimeout(resetShellHeight, 260);
+        fitShellAboveKeyboard();
+        if (t && t.id !== 'qnNewInput' && typeof t.scrollIntoView === 'function') {
+          try { t.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch { }
+        }
+      }, 360);
+    });
+
+    const scheduleKbClear = () => {
+      clearTimeout(kbResetTimer);
+      kbResetTimer = setTimeout(() => {
+        if (!isEditableEl(document.activeElement)) {
+          resetShellLayout();
+          setTimeout(() => {
+            if (!isEditableEl(document.activeElement)) resetShellLayout();
+          }, 260);
         }
       }, 90);
     };
-    document.addEventListener('focusout', clearKb);
+    document.addEventListener('focusout', scheduleKbClear);
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        resetShellHeight();
+      if (document.visibilityState === 'visible' && !isEditableEl(document.activeElement)) {
+        resetShellLayout();
       }
     });
 
