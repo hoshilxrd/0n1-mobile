@@ -16,7 +16,7 @@
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=15" />
+  <link rel="stylesheet" href="styles.css?v=16" />
 </head>
 <body>
   <!-- Fast Cinematic CMD Scramble Boot Screen (no password prompt, ~0.7s) -->
@@ -41,10 +41,6 @@
           <span class="brand-dot"></span>
           <span id="topbarTitleText">0N1 Hub</span>
         </div>
-        <button type="button" class="topbar-qn-btn" id="topQuickNotesBtn" aria-label="Квик-заметки для ИИ" title="Квик-заметки для ИИ">
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 7.5 10.5 12 5 16.5"/><line x1="12.5" y1="16.5" x2="19" y2="16.5"/></svg>
-          <span class="topbar-qn-cnt hidden" id="topQuickNotesBadge">0</span>
-        </button>
       </div>
       <div class="topbar-right">
         <span class="sync-pill" id="topSyncPill" title="Статус синхронизации">
@@ -357,23 +353,23 @@
       </section>
     </main>
 
-    <!-- Bottom Tab Navigation (clean flat bar) -->
+    <!-- Bottom Tab Navigation (clean flat icon-only bar with centered CMD Quick Note) -->
     <nav class="bottom-nav" id="bottomNav" aria-label="Навигация">
-      <button type="button" class="bnav-btn active" data-view="projects">
+      <button type="button" class="bnav-btn active" data-view="projects" aria-label="Проекты">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-        <span>Проекты</span>
       </button>
-      <button type="button" class="bnav-btn" data-view="limits">
+      <button type="button" class="bnav-btn" data-view="limits" aria-label="Лимиты">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
-        <span>Лимиты</span>
       </button>
-      <button type="button" class="bnav-btn" data-view="vault">
+      <button type="button" class="bnav-btn bnav-qn" data-view="quickNotes" aria-label="Квик-заметки для ИИ">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 7.5 10.5 12 5 16.5"/><line x1="12.5" y1="16.5" x2="19" y2="16.5"/></svg>
+        <span class="bnav-qn-badge hidden" id="bottomQuickNotesBadge">0</span>
+      </button>
+      <button type="button" class="bnav-btn" data-view="vault" aria-label="Заметки">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        <span>Заметки</span>
       </button>
-      <button type="button" class="bnav-btn" data-view="sync">
+      <button type="button" class="bnav-btn" data-view="sync" aria-label="Sync">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
-        <span>Sync</span>
       </button>
     </nav>
   </div>
@@ -492,6 +488,6 @@
   <!-- Toast Bar -->
   <div class="toast-bar hidden" id="toastBar"></div>
 
-  <script src="app.js?v=15" defer></script>
+  <script src="app.js?v=16" defer></script>
 </body>
 </html>
