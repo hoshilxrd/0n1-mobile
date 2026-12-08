@@ -2045,9 +2045,11 @@ body.kb-open .bottom-nav {
 }
 .swipe-actions {
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  border-radius: 10px;
+  overflow: hidden;
   display: flex;
   align-items: stretch;
   z-index: 1;
@@ -2216,6 +2218,14 @@ body.kb-open .qn-bottom-dock {
   line-height: 1.38;
   resize: none;
   outline: none;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.qn-dock-input::-webkit-scrollbar {
+  display: none;
+}
+body.in-qn .toast-bar {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 132px);
 }
 .qn-dock-input:focus {
   border-color: rgba(255, 255, 255, 0.24);
