@@ -139,6 +139,8 @@
     syncConfig: null, // { repo, token }
     vaultPassphrase: '',
     syncing: false,
+    uploadingMedia: null, // { current, total }
+    lastVisCheckAt: 0,
     lastSyncAt: '',
     lastSyncError: '',
     lastSyncSummary: '',
@@ -239,19 +241,11 @@
       return;
     }
     try { sessionStorage.setItem('0n1_booted', '1'); } catch { }
-    // Overlapped fast CMD scramble (~210ms total, non-blocking pointer-events: none)
-    $('bootAccess')?.classList.add('granted');
-    Promise.all([
-      scrambleLine($('bootHead'), '0N1_HUB // MOBILE', 90, 0),
-      scrambleLine($('bootUser'), '0N1', 65, 28),
-      scrambleLine($('bootPass'), '••••••••', 80, 52),
-      scrambleLine($('bootAccess'), 'GRANTED', 85, 76)
-    ]).then(() => {
-      setTimeout(() => {
-        overlay.classList.add('done');
-        setTimeout(() => overlay.remove(), 170);
-      }, 45);
-    });
+    // Variant B: ultra-light 120ms splash (pulsing dot + 0N1) -> 140ms fade-out
+    setTimeout(() => {
+      overlay.classList.add('done');
+      setTimeout(() => overlay.remove(), 150);
+    }, 120);
   }
 
   function bindScrambleSignature(el) {
@@ -1069,6 +1063,29 @@
     return { outNotes, outQuickNotes, vaultToDelete, quickToDelete };
   }
 
+  const FAST_SNAP_KEY = '0n1_fast_snap_v1';
+
+  function writeFastSnapshot() {
+    try {
+      const snap = {
+        hubData: state.hubData,
+        limitsData: state.limitsData,
+        lastSyncAt: state.lastSyncAt,
+        hasSync: !!state.syncConfig
+      };
+      const raw = JSON.stringify(snap);
+      if (raw.length < 350000) localStorage.setItem(FAST_SNAP_KEY, raw);
+    } catch { }
+  }
+
+  function readFastSnapshot() {
+    try {
+      const raw = localStorage.getItem(FAST_SNAP_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch { return null; }
+  }
+
   async function saveLocalCache(keys = null) {
     const targetKeys = keys || ['hubData', 'vaultData', 'limitsData', 'dirty', 'pendingUploads', 'lastSyncAt', 'syncMeta', 'pushState'];
     const entries = [];
@@ -1081,6 +1098,9 @@
       else if (k === 'lastSyncAt') entries.push(['lastSyncAt', state.lastSyncAt]);
       else if (k === 'syncMeta') entries.push(['syncMeta', { lastHeadEtag: state.lastHeadEtag, lastHeadSha: state.lastHeadSha, fileEtags: state.fileEtags }]);
       else if (k === 'pushState') entries.push(['pushState', { vapidPublicKey: state.vapidPublicKey, pushSub: state.pushSub, dirtyPushSub: state.dirtyPushSub, notifiedResets: state.notifiedResets }]);
+    }
+    if (targetKeys.includes('hubData') || targetKeys.includes('limitsData') || targetKeys.includes('lastSyncAt')) {
+      writeFastSnapshot();
     }
     if (entries.length > 0) await DB.setMany('kv', entries);
   }
@@ -1263,10 +1283,13 @@
       if (decJobs.length > 0) await Promise.all(decJobs);
       if (!vaultUnlocked) limitsUnlocked = false;
 
-      // 2. Flush queued offline photos/videos
+      // 2. Flush queued offline photos/videos with live topbar progress
       if (state.pendingUploads.length > 0) {
         const remaining = [];
+        const total = state.pendingUploads.length;
+        let idx = 0;
         for (const item of state.pendingUploads) {
+          idx++;
           const isVaultMedia = String(item.remotePath || '').startsWith('media/vault/');
           if (isVaultMedia && !vaultUnlocked) {
             remaining.push(item);
@@ -1274,6 +1297,8 @@
           }
           const blob = await DB.get('media', item.remotePath);
           if (!blob) continue;
+          state.uploadingMedia = { current: idx, total };
+          updateSyncIndicators();
           try {
             let buf = new Uint8Array(await blob.arrayBuffer());
             if (isVaultMedia && pass) {
@@ -1284,7 +1309,9 @@
             remaining.push(item);
           }
         }
+        state.uploadingMedia = null;
         state.pendingUploads = remaining;
+        updateSyncIndicators();
       }
 
       // 3. Drain Apple Shortcuts inbox (quick_note always; vault notes only when vault is unlocked)
@@ -1450,6 +1477,7 @@
       if (manual) showToast(state.lastSyncError);
     } finally {
       state.syncing = false;
+      state.uploadingMedia = null;
       updateSyncIndicators();
       // Fixed: refresh HEAD ETag/SHA AFTER state.syncing = false so next poll returns 304 instead of phantom full sync!
       if (shouldRefreshHead) checkRemoteHeadChanged(true).catch(() => {});
@@ -1787,6 +1815,7 @@
     $('viewLimits')?.classList.toggle('hidden', v !== 'limits');
     $('viewVault').classList.toggle('hidden', v !== 'vault');
     $('viewQuickNotes')?.classList.toggle('hidden', v !== 'quickNotes');
+    $('qnBottomDock')?.classList.toggle('hidden', v !== 'quickNotes');
     $('viewSync').classList.toggle('hidden', v !== 'sync');
 
     const inDetail = v === 'detail';
@@ -1831,7 +1860,7 @@
     return (state.hubData.projects || []).find(p => p.id === state.selectedId) || null;
   }
 
-  function markHubDirty(proj = null, debounceMs = 280) {
+  function markHubDirty(proj = null, debounceMs = 200) {
     const now = new Date().toISOString();
     if (proj) proj.updatedAt = now;
     state.hubData.updatedAt = now;
@@ -1839,7 +1868,7 @@
     state.hubEditGen++;
     state.viewDirty.projects = true;
     scheduleSaveCache(['hubData', 'dirty'], debounceMs);
-    scheduleSync();
+    scheduleSync(350);
   }
 
   function markVaultDirty(debounceMs = 280) {
@@ -2782,6 +2811,64 @@
     container.appendChild(frag);
   }
 
+  // Reusable horizontal swipe-left helper (reveals action buttons on the right)
+  let openSwipeCloseFn = null;
+  function attachSwipeLeft(rowEl, contentEl, revealPx) {
+    let sx = 0, sy = 0, curX = 0, tracking = false, lockedH = false, opened = false;
+    const setX = (x, animate) => {
+      contentEl.classList.toggle('dragging', !animate);
+      contentEl.style.transform = x ? `translate3d(${x}px,0,0)` : '';
+    };
+    const close = () => {
+      opened = false;
+      curX = 0;
+      setX(0, true);
+      if (openSwipeCloseFn === close) openSwipeCloseFn = null;
+    };
+    rowEl.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      if (t.clientX <= 28) return; // preserve edge-back gesture
+      sx = t.clientX;
+      sy = t.clientY;
+      tracking = true;
+      lockedH = false;
+    }, { passive: true });
+    rowEl.addEventListener('touchmove', e => {
+      if (!tracking || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - sx;
+      const dy = t.clientY - sy;
+      if (!lockedH) {
+        if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { tracking = false; return; }
+        if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+          lockedH = true;
+          if (openSwipeCloseFn && openSwipeCloseFn !== close) openSwipeCloseFn();
+        } else return;
+      }
+      const base = opened ? -revealPx : 0;
+      curX = Math.max(-revealPx - 14, Math.min(0, base + dx));
+      setX(curX, false);
+    }, { passive: true });
+    const finish = () => {
+      if (!tracking) return;
+      tracking = false;
+      if (!lockedH) return;
+      if (curX < -revealPx * 0.42) {
+        opened = true;
+        curX = -revealPx;
+        setX(-revealPx, true);
+        openSwipeCloseFn = close;
+      } else {
+        close();
+      }
+    };
+    rowEl.addEventListener('touchend', finish, { passive: true });
+    rowEl.addEventListener('touchcancel', finish, { passive: true });
+    contentEl.addEventListener('click', () => { if (opened) close(); });
+    return close;
+  }
+
   function renderTaskList(ulEl, countEl, items, kind, proj) {
     ulEl.innerHTML = '';
     const updateCounter = () => {
@@ -2801,7 +2888,34 @@
     const frag = document.createDocumentFragment();
     for (const task of items) {
       const li = document.createElement('li');
-      li.className = `task-li ${task.status || 'pending'}`;
+      li.className = `task-li swipe-row ${task.status || 'pending'}`;
+
+      const doDelete = () => {
+        const arr = kind === 'bugs' ? proj.bugs : proj.ideas;
+        const idx = arr.findIndex(x => x.id === task.id);
+        if (idx >= 0) {
+          arr.splice(idx, 1);
+          state.hubData.deletedTaskIds = state.hubData.deletedTaskIds || [];
+          state.hubData.deletedTaskIds.push(task.id);
+          li.remove();
+          updateCounter();
+          if (arr.length === 0) renderTaskList(ulEl, countEl, arr, kind, proj);
+          markHubDirty(proj, 120);
+        }
+      };
+
+      const swipeActs = document.createElement('div');
+      swipeActs.className = 'swipe-actions';
+      const swipeDel = document.createElement('button');
+      swipeDel.type = 'button';
+      swipeDel.className = 'swipe-act-btn del';
+      swipeDel.textContent = 'Удалить';
+      swipeDel.addEventListener('click', doDelete);
+      swipeActs.appendChild(swipeDel);
+      li.appendChild(swipeActs);
+
+      const contentWrap = document.createElement('div');
+      contentWrap.className = 'swipe-content';
 
       const row = document.createElement('div');
       row.className = 'task-row-main';
@@ -2813,7 +2927,7 @@
       chk.addEventListener('click', () => {
         task.status = nextTaskStatus(task.status || 'pending');
         task.updatedAt = new Date().toISOString();
-        li.className = `task-li ${task.status}`;
+        li.className = `task-li swipe-row ${task.status}`;
         chk.innerHTML = createTaskSvg(task.status, kind);
         updateCounter();
         markHubDirty(proj, 120);
@@ -2848,23 +2962,11 @@
       del.type = 'button';
       del.className = 'task-icon-btn del';
       del.textContent = '×';
-      del.addEventListener('click', () => {
-        const arr = kind === 'bugs' ? proj.bugs : proj.ideas;
-        const idx = arr.findIndex(x => x.id === task.id);
-        if (idx >= 0) {
-          arr.splice(idx, 1);
-          state.hubData.deletedTaskIds = state.hubData.deletedTaskIds || [];
-          state.hubData.deletedTaskIds.push(task.id);
-          li.remove();
-          updateCounter();
-          if (arr.length === 0) renderTaskList(ulEl, countEl, arr, kind, proj);
-          markHubDirty(proj, 120);
-        }
-      });
+      del.addEventListener('click', doDelete);
 
       acts.append(att, del);
       row.append(chk, txt, acts);
-      li.appendChild(row);
+      contentWrap.appendChild(row);
 
       if (task.images && task.images.length > 0) {
         const thumbs = document.createElement('div');
@@ -2877,9 +2979,11 @@
             renderTaskList(ulEl, countEl, items, kind, proj);
           }));
         });
-        li.appendChild(thumbs);
+        contentWrap.appendChild(thumbs);
       }
 
+      li.appendChild(contentWrap);
+      attachSwipeLeft(li, contentWrap, 78);
       frag.appendChild(li);
     }
     ulEl.appendChild(frag);
@@ -3269,6 +3373,11 @@
     if (!state.syncConfig) {
       dotCls = '';
       pillText = 'Нет Sync';
+    } else if (state.uploadingMedia && state.uploadingMedia.total > 0) {
+      dotCls = 'syncing';
+      pillText = `Медиа ${state.uploadingMedia.current}/${state.uploadingMedia.total}`;
+      title = `Загрузка медиа (${state.uploadingMedia.current} из ${state.uploadingMedia.total})...`;
+      sub = state.syncConfig.repo;
     } else if (state.syncing) {
       dotCls = 'syncing';
       pillText = 'Sync...';
@@ -3286,7 +3395,9 @@
       sub = state.lastSyncError;
     } else {
       dotCls = 'ok';
-      pillText = pendingCount > 0 ? 'Сохраняю...' : 'OK';
+      pillText = state.pendingUploads.length > 0
+        ? `Медиа (${state.pendingUploads.length})`
+        : (pendingCount > 0 ? 'Сохраняю...' : 'OK');
       title = 'Синхронизировано';
       const when = state.lastSyncAt ? formatRelDate(state.lastSyncAt) : 'готово';
       sub = `${state.syncConfig.repo} · ${when}`;
@@ -3362,16 +3473,20 @@
     renderQnDraftThumbs();
     const listEl = $('qnList');
     if (!listEl) return;
+    const allNotes = state.hubData.quickNotes || [];
     const q = (state.qnSearch || '').trim().toLowerCase();
-    const notes = (state.hubData.quickNotes || []).filter(n => !q || String(n.text || '').toLowerCase().includes(q));
+    // Hide search bar cleanly when fewer than 5 notes and no active query
+    $('qnSearchWrap')?.classList.toggle('hidden', allNotes.length < 5 && !q);
+
+    const notes = allNotes.filter(n => !q || String(n.text || '').toLowerCase().includes(q));
     listEl.innerHTML = '';
 
     if (notes.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'task-empty';
       empty.style.textAlign = 'center';
-      empty.style.padding = '22px 12px';
-      empty.textContent = q ? 'Ничего не найдено' : 'Пока пусто — напиши мысль или прикрепи медиа выше';
+      empty.style.padding = '32px 14px';
+      empty.textContent = q ? 'Ничего не найдено' : 'Пиши мысль в поле снизу — ИИ прочитает и удалит после выполнения';
       listEl.appendChild(empty);
       return;
     }
@@ -3382,8 +3497,40 @@
 
     const frag = document.createDocumentFragment();
     for (const note of notes) {
+      const wrap = document.createElement('div');
+      wrap.className = 'swipe-row';
+
+      const deleteNote = () => {
+        state.hubData.quickNotes = (state.hubData.quickNotes || []).filter(x => x.id !== note.id);
+        state.hubData.deletedQuickNoteIds = state.hubData.deletedQuickNoteIds || [];
+        if (!state.hubData.deletedQuickNoteIds.includes(note.id)) state.hubData.deletedQuickNoteIds.push(note.id);
+        if (state.qnMoveNoteId === note.id) state.qnMoveNoteId = null;
+        markHubDirty(null, 50);
+        renderQuickNotes();
+      };
+
+      const toggleMove = () => {
+        state.qnMoveNoteId = state.qnMoveNoteId === note.id ? null : note.id;
+        renderQuickNotes();
+      };
+
+      const swipeActs = document.createElement('div');
+      swipeActs.className = 'swipe-actions';
+      const swMove = document.createElement('button');
+      swMove.type = 'button';
+      swMove.className = 'swipe-act-btn move';
+      swMove.textContent = 'В проект';
+      swMove.addEventListener('click', toggleMove);
+      const swDel = document.createElement('button');
+      swDel.type = 'button';
+      swDel.className = 'swipe-act-btn del';
+      swDel.textContent = 'Удалить';
+      swDel.addEventListener('click', deleteNote);
+      swipeActs.append(swMove, swDel);
+      wrap.appendChild(swipeActs);
+
       const card = document.createElement('div');
-      card.className = 'qn-item';
+      card.className = 'qn-item swipe-content';
 
       const textEl = document.createElement('div');
       textEl.className = 'qn-text';
@@ -3391,18 +3538,11 @@
       enableLazyEditable(textEl, () => {
         const val = textEl.textContent.trim();
         const hasImgs = Array.isArray(note.images) && note.images.length > 0;
-        if (!val && !hasImgs) {
-          state.hubData.quickNotes = (state.hubData.quickNotes || []).filter(x => x.id !== note.id);
-          state.hubData.deletedQuickNoteIds = state.hubData.deletedQuickNoteIds || [];
-          if (!state.hubData.deletedQuickNoteIds.includes(note.id)) state.hubData.deletedQuickNoteIds.push(note.id);
-          markHubDirty(null, 50);
-          renderQuickNotes();
-          return;
-        }
+        if (!val && !hasImgs) { deleteNote(); return; }
         if (val !== note.text) {
           note.text = val;
           note.updatedAt = new Date().toISOString();
-          markHubDirty(null, 280);
+          markHubDirty(null, 200);
         }
       });
       card.appendChild(textEl);
@@ -3433,8 +3573,9 @@
 
       const attBtn = document.createElement('button');
       attBtn.type = 'button';
-      attBtn.className = 'action-chip xs';
-      attBtn.textContent = 'Медиа';
+      attBtn.className = 'qn-micro-btn';
+      attBtn.setAttribute('aria-label', 'Медиа');
+      attBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
       attBtn.addEventListener('click', () => {
         state.pendingTaskPhotoTarget = { kind: 'quicknote', taskId: note.id };
         $('taskPhotoPicker').value = '';
@@ -3443,36 +3584,11 @@
 
       const moveBtn = document.createElement('button');
       moveBtn.type = 'button';
-      moveBtn.className = 'action-chip xs';
+      moveBtn.className = 'qn-micro-btn';
       moveBtn.textContent = state.qnMoveNoteId === note.id ? 'Скрыть' : 'В проект';
-      moveBtn.addEventListener('click', () => {
-        state.qnMoveNoteId = state.qnMoveNoteId === note.id ? null : note.id;
-        renderQuickNotes();
-      });
+      moveBtn.addEventListener('click', toggleMove);
 
-      const cpBtn = document.createElement('button');
-      cpBtn.type = 'button';
-      cpBtn.className = 'action-chip xs';
-      cpBtn.textContent = 'Копировать';
-      cpBtn.addEventListener('click', () => {
-        navigator.clipboard?.writeText(note.text || '').catch(() => {});
-        showToast('Скопировано');
-      });
-
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'action-chip xs danger';
-      delBtn.textContent = 'Удалить';
-      delBtn.addEventListener('click', () => {
-        state.hubData.quickNotes = (state.hubData.quickNotes || []).filter(x => x.id !== note.id);
-        state.hubData.deletedQuickNoteIds = state.hubData.deletedQuickNoteIds || [];
-        if (!state.hubData.deletedQuickNoteIds.includes(note.id)) state.hubData.deletedQuickNoteIds.push(note.id);
-        if (state.qnMoveNoteId === note.id) state.qnMoveNoteId = null;
-        markHubDirty(null, 50);
-        renderQuickNotes();
-      });
-
-      acts.append(attBtn, moveBtn, cpBtn, delBtn);
+      acts.append(attBtn, moveBtn);
       foot.append(dt, acts);
       card.appendChild(foot);
 
@@ -3527,7 +3643,9 @@
         card.appendChild(panel);
       }
 
-      frag.appendChild(card);
+      wrap.appendChild(card);
+      attachSwipeLeft(wrap, card, 152);
+      frag.appendChild(wrap);
     }
     listEl.appendChild(frag);
   }
@@ -4161,12 +4279,154 @@
       checkLocalLimitResets();
     }
     if (state.syncConfig && navigator.onLine && !state.syncing) {
+      const nowMs = Date.now();
+      if (nowMs - state.lastVisCheckAt < 1500) return;
+      state.lastVisCheckAt = nowMs;
       const hasLocalDirty = state.dirtyHub || state.dirtyVault || state.dirtyLimits || state.dirtyPushSub || state.pendingUploads.length > 0;
       if (hasLocalDirty || await checkRemoteHeadChanged(false)) {
         syncNow(false);
       }
     }
   });
+
+  // One-handed gestures (Pull-to-Refresh, Edge-Swipe Back, iOS Keyboard VisualViewport)
+  function setupMobileGestures() {
+    // 1. iOS Keyboard height + hide bottom nav while typing
+    const syncViewportHeight = () => {
+      const vv = window.visualViewport;
+      if (vv) {
+        document.documentElement.style.setProperty('--app-vh', `${Math.round(vv.height)}px`);
+        const kbOpen = (window.innerHeight - vv.height) > 120;
+        document.body.classList.toggle('kb-open', kbOpen);
+      }
+    };
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', syncViewportHeight);
+      window.visualViewport.addEventListener('scroll', syncViewportHeight);
+      syncViewportHeight();
+    }
+    document.addEventListener('focusin', e => {
+      const t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
+        document.body.classList.add('kb-open');
+        setTimeout(syncViewportHeight, 120);
+      }
+    });
+    document.addEventListener('focusout', () => {
+      setTimeout(() => {
+        const a = document.activeElement;
+        const stillEditing = a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable);
+        if (!stillEditing) {
+          document.body.classList.remove('kb-open');
+          syncViewportHeight();
+        }
+      }, 90);
+    });
+
+    // 2. Pull-to-refresh on #mainScroll
+    const scroller = $('mainScroll');
+    const ptrBar = $('ptrBar');
+    const ptrIco = $('ptrIco');
+    const ptrText = $('ptrText');
+    if (scroller && ptrBar) {
+      let startY = 0, startX = 0, pulling = false, pullPx = 0;
+      scroller.addEventListener('touchstart', e => {
+        if (e.touches.length !== 1 || state.syncing || scroller.scrollTop > 1) return;
+        startY = e.touches[0].clientY;
+        startX = e.touches[0].clientX;
+        if (startX <= 28 && state.view === 'detail') return;
+        pulling = true;
+        pullPx = 0;
+      }, { passive: true });
+      scroller.addEventListener('touchmove', e => {
+        if (!pulling || e.touches.length !== 1) return;
+        if (scroller.scrollTop > 1) { pulling = false; return; }
+        const dy = e.touches[0].clientY - startY;
+        const dx = Math.abs(e.touches[0].clientX - startX);
+        if (dy <= 0 || dx > dy) {
+          if (pullPx > 0) {
+            pullPx = 0;
+            ptrBar.style.height = '0px';
+            ptrBar.style.opacity = '0';
+          }
+          return;
+        }
+        pullPx = Math.min(76, dy * 0.48);
+        ptrBar.classList.add('dragging');
+        ptrBar.style.height = `${Math.round(pullPx)}px`;
+        ptrBar.style.opacity = String(Math.min(1, pullPx / 38));
+        const ready = pullPx >= 52;
+        ptrBar.classList.toggle('ready', ready);
+        if (ptrIco) ptrIco.textContent = '↓';
+        if (ptrText) ptrText.textContent = ready ? 'Отпусти для синка' : 'Потяни для синка';
+      }, { passive: true });
+      const endPull = () => {
+        if (!pulling) return;
+        pulling = false;
+        ptrBar.classList.remove('dragging');
+        if (pullPx >= 52 && state.syncConfig && !state.syncing) {
+          ptrBar.classList.remove('ready');
+          ptrBar.classList.add('loading');
+          ptrBar.style.height = '';
+          ptrBar.style.opacity = '';
+          if (ptrIco) ptrIco.textContent = '↻';
+          if (ptrText) ptrText.textContent = 'Синхронизация...';
+          syncNow(true).finally(() => {
+            ptrBar.classList.remove('loading');
+          });
+        } else {
+          ptrBar.classList.remove('ready');
+          ptrBar.style.height = '0px';
+          ptrBar.style.opacity = '0';
+        }
+        pullPx = 0;
+      };
+      scroller.addEventListener('touchend', endPull, { passive: true });
+      scroller.addEventListener('touchcancel', endPull, { passive: true });
+    }
+
+    // 3. Left-edge swipe back in Project Detail
+    const detailPane = $('viewDetail');
+    if (scroller && detailPane) {
+      let sx = 0, sy = 0, active = false, dx = 0;
+      scroller.addEventListener('touchstart', e => {
+        if (state.view !== 'detail' || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        if (t.clientX > 28) return;
+        sx = t.clientX;
+        sy = t.clientY;
+        active = true;
+        dx = 0;
+        detailPane.style.transition = 'none';
+      }, { passive: true });
+      scroller.addEventListener('touchmove', e => {
+        if (!active || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        const curDx = t.clientX - sx;
+        const curDy = Math.abs(t.clientY - sy);
+        if (curDx < 0 || (dx === 0 && curDy > curDx)) { active = false; detailPane.style.transform = ''; detailPane.style.transition = ''; return; }
+        dx = Math.min(240, curDx);
+        detailPane.style.transform = `translate3d(${dx}px,0,0)`;
+      }, { passive: true });
+      const endEdge = () => {
+        if (!active) return;
+        active = false;
+        detailPane.style.transition = 'transform 0.18s ease';
+        if (dx >= 74) {
+          detailPane.style.transform = '';
+          detailPane.style.transition = '';
+          state.selectedId = null;
+          setView('projects');
+        } else {
+          detailPane.style.transform = '';
+          setTimeout(() => { detailPane.style.transition = ''; }, 190);
+        }
+        dx = 0;
+      };
+      scroller.addEventListener('touchend', endEdge, { passive: true });
+      scroller.addEventListener('touchcancel', endEdge, { passive: true });
+    }
+  }
 
   // =========================================================
   // 9. Bootstrap (1-Tx Offline Cache + Lazy Active View + Smart Sync)
@@ -4178,7 +4438,32 @@
     const shareText = params.get('share_text') || params.get('text') || '';
     const initialViewParam = (params.get('view') || '').toLowerCase();
 
+    setupMobileGestures();
     runBootAnimation(!!(shareUrl || shareTitle || shareText || initialViewParam));
+
+    // Instant first-frame render from synchronous localStorage snapshot (0ms wait before IndexedDB!)
+    let snapRendered = false;
+    const fastSnap = readFastSnapshot();
+    if (fastSnap && !shareUrl && !shareTitle && !shareText) {
+      if (fastSnap.hubData && Array.isArray(fastSnap.hubData.projects)) {
+        fastSnap.hubData.quickNotes = Array.isArray(fastSnap.hubData.quickNotes) ? fastSnap.hubData.quickNotes : [];
+        fastSnap.hubData.deletedQuickNoteIds = Array.isArray(fastSnap.hubData.deletedQuickNoteIds) ? fastSnap.hubData.deletedQuickNoteIds : [];
+        state.hubData = fastSnap.hubData;
+      }
+      if (fastSnap.limitsData && Array.isArray(fastSnap.limitsData.accounts)) {
+        state.limitsData = fastSnap.limitsData;
+      }
+      if (fastSnap.lastSyncAt) state.lastSyncAt = fastSnap.lastSyncAt;
+      if (fastSnap.hasSync) {
+        updateQuickNotesBadge();
+        const startView = (initialViewParam === 'limits') ? 'limits'
+          : (initialViewParam === 'quicknotes' || initialViewParam === 'quick') ? 'quickNotes'
+          : (initialViewParam === 'vault') ? 'vault'
+          : 'projects';
+        setView(startView, true);
+        snapRendered = true;
+      }
+    }
 
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
       const hadController = !!navigator.serviceWorker.controller;
@@ -4286,8 +4571,22 @@
     } else if (initialViewParam === 'limits') {
       setView('limits', true);
       try { history.replaceState(null, '', location.pathname); } catch { }
+    } else if (initialViewParam === 'quicknotes' || initialViewParam === 'quick') {
+      setView('quickNotes', true);
+      try { history.replaceState(null, '', location.pathname); } catch { }
+      setTimeout(() => $('qnNewInput')?.focus(), 80);
+    } else if (initialViewParam === 'vault') {
+      setView('vault', true);
+      try { history.replaceState(null, '', location.pathname); } catch { }
     } else {
-      setView('projects', true);
+      if (snapRendered) {
+        state.viewDirty.projects = true;
+        state.viewDirty.limits = true;
+        state.viewDirty.quickNotes = true;
+        renderActiveView();
+      } else {
+        setView('projects', true);
+      }
     }
 
     startLiveSyncLoop();
