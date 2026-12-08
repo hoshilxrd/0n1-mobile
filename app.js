@@ -130,7 +130,10 @@
 
     draftTaskImages: { ideas: [], bugs: [] },
     draftVaultMedia: [],
-    pendingTaskPhotoTarget: null, // { kind: 'ideas'|'bugs', taskId: '__draft__'|string }
+    draftQnMedia: [],
+    qnMoveNoteId: null,
+    qnMoveKind: 'ideas',
+    pendingTaskPhotoTarget: null, // { kind: 'ideas'|'bugs'|'quicknote', taskId: '__draft__'|string }
     pendingVaultMediaTarget: '__draft__',
 
     syncConfig: null, // { repo, token }
@@ -777,11 +780,13 @@
         const remNewer = cmpIso(rn.updatedAt, ln.updatedAt) > 0;
         const win = remNewer ? rn : ln;
         const lose = remNewer ? ln : rn;
+        const imgs = [...new Set([...(win.images || []), ...(lose.images || [])].filter(Boolean))];
         out.push({
           id: win.id,
           text: win.text || lose.text || '',
           createdAt: win.createdAt || lose.createdAt || new Date().toISOString(),
-          updatedAt: maxIso(ln.updatedAt, rn.updatedAt)
+          updatedAt: maxIso(ln.updatedAt, rn.updatedAt),
+          images: imgs
         });
       } else {
         out.push(ln);
@@ -992,13 +997,27 @@
         const kindNorm = String(raw.kind || '').trim().toLowerCase();
         if (kindNorm === 'quick_note' || kindNorm === 'quicknote' || kindNorm === 'ai_note' || String(it.name).toLowerCase().startsWith('qnote-')) {
           const qText = String(raw.content || raw.title || '').trim();
-          if (qText) {
+          const qImgs = [];
+          if (raw.mediaBase64) {
+            const b64 = String(raw.mediaBase64).replace(/^data:[^,]+,/, '');
+            const bytes = base64ToBytes(b64);
+            if (bytes.length > 0 && bytes.length <= MAX_VIDEO_BYTES) {
+              const ext = (raw.mediaExt || '.jpg').toLowerCase();
+              const rel = `quick-notes/mob-${Date.now()}-${uid().slice(0, 5)}${ext.startsWith('.') ? ext : '.' + ext}`;
+              const remotePath = `media/attachments/${rel}`;
+              await ghPutBytes(repo, token, remotePath, bytes, null, `Quick note media ${rel}`);
+              await DB.set('media', remotePath, new Blob([bytes], { type: VaultCrypto.mimeFromPath(rel) }));
+              qImgs.push(rel);
+            }
+          }
+          if (qText || qImgs.length > 0) {
             const nowIso = new Date().toISOString();
             outQuickNotes.push({
               id: uid('qn'),
               text: qText,
               createdAt: (raw.createdAt || '').trim() || nowIso,
-              updatedAt: nowIso
+              updatedAt: nowIso,
+              images: qImgs
             });
           }
           quickToDelete.push({ path: it.path, sha: sha || it.sha });
@@ -3326,9 +3345,23 @@
     b.classList.toggle('hidden', cnt === 0);
   }
 
+  function renderQnDraftThumbs() {
+    const el = $('qnDraftThumbs');
+    if (!el) return;
+    el.innerHTML = '';
+    el.classList.toggle('hidden', state.draftQnMedia.length === 0);
+    state.draftQnMedia.forEach((rel, idx) => {
+      el.appendChild(buildThumb(rel, 'project', () => {
+        state.draftQnMedia.splice(idx, 1);
+        renderQnDraftThumbs();
+      }));
+    });
+  }
+
   function renderQuickNotes() {
     state.viewDirty.quickNotes = false;
     updateQuickNotesBadge();
+    renderQnDraftThumbs();
     const listEl = $('qnList');
     if (!listEl) return;
     const q = (state.qnSearch || '').trim().toLowerCase();
@@ -3340,10 +3373,14 @@
       empty.className = 'task-empty';
       empty.style.textAlign = 'center';
       empty.style.padding = '22px 12px';
-      empty.textContent = q ? 'Ничего не найдено' : 'Пока пусто — напиши быструю заметку выше';
+      empty.textContent = q ? 'Ничего не найдено' : 'Пока пусто — напиши мысль или прикрепи медиа выше';
       listEl.appendChild(empty);
       return;
     }
+
+    const sortedProjects = [...(state.hubData.projects || [])].sort((a, b) =>
+      String(b.lastDevAt || '').localeCompare(String(a.lastDevAt || ''))
+    );
 
     const frag = document.createDocumentFragment();
     for (const note of notes) {
@@ -3355,7 +3392,8 @@
       textEl.textContent = note.text || '';
       enableLazyEditable(textEl, () => {
         const val = textEl.textContent.trim();
-        if (!val) {
+        const hasImgs = Array.isArray(note.images) && note.images.length > 0;
+        if (!val && !hasImgs) {
           state.hubData.quickNotes = (state.hubData.quickNotes || []).filter(x => x.id !== note.id);
           state.hubData.deletedQuickNoteIds = state.hubData.deletedQuickNoteIds || [];
           if (!state.hubData.deletedQuickNoteIds.includes(note.id)) state.hubData.deletedQuickNoteIds.push(note.id);
@@ -3369,6 +3407,21 @@
           markHubDirty(null, 280);
         }
       });
+      card.appendChild(textEl);
+
+      if (Array.isArray(note.images) && note.images.length > 0) {
+        const thumbs = document.createElement('div');
+        thumbs.className = 'task-thumbs';
+        note.images.forEach((rel, imgIdx) => {
+          thumbs.appendChild(buildThumb(rel, 'project', () => {
+            note.images.splice(imgIdx, 1);
+            note.updatedAt = new Date().toISOString();
+            markHubDirty(null, 50);
+            renderQuickNotes();
+          }));
+        });
+        card.appendChild(thumbs);
+      }
 
       const foot = document.createElement('div');
       foot.className = 'qn-foot';
@@ -3379,6 +3432,25 @@
 
       const acts = document.createElement('div');
       acts.className = 'qn-acts';
+
+      const attBtn = document.createElement('button');
+      attBtn.type = 'button';
+      attBtn.className = 'action-chip xs';
+      attBtn.textContent = 'Медиа';
+      attBtn.addEventListener('click', () => {
+        state.pendingTaskPhotoTarget = { kind: 'quicknote', taskId: note.id };
+        $('taskPhotoPicker').value = '';
+        $('taskPhotoPicker').click();
+      });
+
+      const moveBtn = document.createElement('button');
+      moveBtn.type = 'button';
+      moveBtn.className = 'action-chip xs';
+      moveBtn.textContent = state.qnMoveNoteId === note.id ? 'Скрыть' : 'В проект';
+      moveBtn.addEventListener('click', () => {
+        state.qnMoveNoteId = state.qnMoveNoteId === note.id ? null : note.id;
+        renderQuickNotes();
+      });
 
       const cpBtn = document.createElement('button');
       cpBtn.type = 'button';
@@ -3397,13 +3469,66 @@
         state.hubData.quickNotes = (state.hubData.quickNotes || []).filter(x => x.id !== note.id);
         state.hubData.deletedQuickNoteIds = state.hubData.deletedQuickNoteIds || [];
         if (!state.hubData.deletedQuickNoteIds.includes(note.id)) state.hubData.deletedQuickNoteIds.push(note.id);
+        if (state.qnMoveNoteId === note.id) state.qnMoveNoteId = null;
         markHubDirty(null, 50);
         renderQuickNotes();
       });
 
-      acts.append(cpBtn, delBtn);
+      acts.append(attBtn, moveBtn, cpBtn, delBtn);
       foot.append(dt, acts);
-      card.append(textEl, foot);
+      card.appendChild(foot);
+
+      if (state.qnMoveNoteId === note.id) {
+        const panel = document.createElement('div');
+        panel.className = 'qn-move-panel';
+
+        const kinds = document.createElement('div');
+        kinds.className = 'qn-move-kinds';
+        const mkK = (k, lbl) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'action-chip xs' + (state.qnMoveKind === k ? ' active' : '');
+          b.textContent = lbl;
+          b.addEventListener('click', () => { state.qnMoveKind = k; renderQuickNotes(); });
+          return b;
+        };
+        kinds.append(mkK('ideas', 'В идеи'), mkK('bugs', 'В баги'));
+        panel.appendChild(kinds);
+
+        const projs = document.createElement('div');
+        projs.className = 'qn-move-projs';
+        sortedProjects.forEach(pr => {
+          const pb = document.createElement('button');
+          pb.type = 'button';
+          pb.className = 'action-chip xs';
+          pb.textContent = pr.name;
+          pb.addEventListener('click', () => {
+            const targetKey = state.qnMoveKind === 'bugs' ? 'bugs' : 'ideas';
+            pr[targetKey] = Array.isArray(pr[targetKey]) ? pr[targetKey] : [];
+            const nowIso = new Date().toISOString();
+            pr[targetKey].push({
+              id: uid(),
+              text: (note.text || '').trim() || 'Вложение',
+              status: 'pending',
+              createdAt: todayIso(),
+              updatedAt: nowIso,
+              images: Array.isArray(note.images) ? [...note.images] : []
+            });
+            state.hubData.quickNotes = (state.hubData.quickNotes || []).filter(x => x.id !== note.id);
+            state.hubData.deletedQuickNoteIds = state.hubData.deletedQuickNoteIds || [];
+            if (!state.hubData.deletedQuickNoteIds.includes(note.id)) state.hubData.deletedQuickNoteIds.push(note.id);
+            state.qnMoveNoteId = null;
+            state.viewDirty.projects = true;
+            markHubDirty(pr, 50);
+            renderQuickNotes();
+            showToast(`Перенесено в ${pr.name}`);
+          });
+          projs.appendChild(pb);
+        });
+        panel.appendChild(projs);
+        card.appendChild(panel);
+      }
+
       frag.appendChild(card);
     }
     listEl.appendChild(frag);
@@ -3617,8 +3742,41 @@
   $('taskPhotoPicker').addEventListener('change', async e => {
     const files = [...(e.target.files || [])];
     const target = state.pendingTaskPhotoTarget;
+    if (!files.length || !target) return;
+
+    if (target.kind === 'quicknote') {
+      showToast(files.some(f => f.type?.startsWith('video/')) ? 'Обработка видео...' : 'Подготовка фото...');
+      let changed = false;
+      for (const f of files) {
+        const rel = await stageMediaFile(f, 'project', 'quick-notes', true);
+        if (!rel) continue;
+        changed = true;
+        if (target.taskId === '__draft__') {
+          state.draftQnMedia.push(rel);
+        } else {
+          const note = (state.hubData.quickNotes || []).find(n => n.id === target.taskId);
+          if (note) {
+            note.images = Array.isArray(note.images) ? note.images : [];
+            note.images.push(rel);
+            note.updatedAt = new Date().toISOString();
+          }
+        }
+      }
+      if (changed) {
+        scheduleSaveCache(['pendingUploads'], 50);
+        if (target.taskId === '__draft__') {
+          renderQnDraftThumbs();
+          scheduleSync(800);
+        } else {
+          markHubDirty(null, 50);
+          renderQuickNotes();
+        }
+      }
+      return;
+    }
+
     const p = getSelectedProject();
-    if (!files.length || !target || !p) return;
+    if (!p) return;
 
     let changed = false;
     for (const f of files) {
@@ -3933,19 +4091,27 @@
     state.qnSearch = e.target.value || '';
     renderQuickNotes();
   });
+  $('qnDraftMediaBtn')?.addEventListener('click', () => {
+    state.pendingTaskPhotoTarget = { kind: 'quicknote', taskId: '__draft__' };
+    $('taskPhotoPicker').value = '';
+    $('taskPhotoPicker').click();
+  });
   $('qnAddBtn')?.addEventListener('click', () => {
     const inp = $('qnNewInput');
     const txt = (inp?.value || '').trim();
-    if (!txt) return;
+    if (!txt && state.draftQnMedia.length === 0) return;
     const nowIso = new Date().toISOString();
     state.hubData.quickNotes = Array.isArray(state.hubData.quickNotes) ? state.hubData.quickNotes : [];
     state.hubData.quickNotes.unshift({
       id: uid('qn'),
       text: txt,
       createdAt: nowIso,
-      updatedAt: nowIso
+      updatedAt: nowIso,
+      images: [...state.draftQnMedia]
     });
     inp.value = '';
+    state.draftQnMedia = [];
+    renderQnDraftThumbs();
     autoSizeTextarea(inp);
     markHubDirty(null, 50);
     renderQuickNotes();
