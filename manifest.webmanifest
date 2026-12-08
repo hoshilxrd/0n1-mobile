@@ -8,6 +8,20 @@
   "orientation": "portrait",
   "background_color": "#0d0d0e",
   "theme_color": "#0d0d0e",
+  "shortcuts": [
+    {
+      "name": "Квик-заметка",
+      "short_name": "Заметка",
+      "url": "./?view=quickNotes",
+      "icons": [{ "src": "icons/icon-180.png?v=3", "sizes": "180x180", "type": "image/png" }]
+    },
+    {
+      "name": "Лимиты AI",
+      "short_name": "Лимиты",
+      "url": "./?view=limits",
+      "icons": [{ "src": "icons/icon-180.png?v=3", "sizes": "180x180", "type": "image/png" }]
+    }
+  ],
   "icons": [
     {
       "src": "icons/icon-180.png?v=3",
