@@ -1810,6 +1810,7 @@
     }
 
     state.view = v;
+    document.body.classList.remove('kb-open');
     $('viewProjects').classList.toggle('hidden', v !== 'projects');
     $('viewDetail').classList.toggle('hidden', v !== 'detail');
     $('viewLimits')?.classList.toggle('hidden', v !== 'limits');
@@ -4290,38 +4291,31 @@
     }
   });
 
-  // One-handed gestures (Pull-to-Refresh, Edge-Swipe Back, iOS Keyboard VisualViewport)
+  // One-handed gestures (Pull-to-Refresh, Edge-Swipe Back, Safe Keyboard Bottom-Nav Hide)
   function setupMobileGestures() {
-    // 1. iOS Keyboard height + hide bottom nav while typing
-    const syncViewportHeight = () => {
-      const vv = window.visualViewport;
-      if (vv) {
-        document.documentElement.style.setProperty('--app-vh', `${Math.round(vv.height)}px`);
-        const kbOpen = (window.innerHeight - vv.height) > 120;
-        document.body.classList.toggle('kb-open', kbOpen);
-      }
-    };
-    if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', syncViewportHeight);
-      window.visualViewport.addEventListener('scroll', syncViewportHeight);
-      syncViewportHeight();
-    }
+    // 1. Hide bottom nav ONLY while an input/textarea is actively focused (NEVER resize root 100vh!)
     document.addEventListener('focusin', e => {
       const t = e.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
         document.body.classList.add('kb-open');
-        setTimeout(syncViewportHeight, 120);
       }
     });
-    document.addEventListener('focusout', () => {
+    const clearKb = () => {
       setTimeout(() => {
         const a = document.activeElement;
         const stillEditing = a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable);
         if (!stillEditing) {
           document.body.classList.remove('kb-open');
-          syncViewportHeight();
+          window.scrollTo(0, 0);
         }
       }, 90);
+    };
+    document.addEventListener('focusout', clearKb);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        document.body.classList.remove('kb-open');
+        window.scrollTo(0, 0);
+      }
     });
 
     // 2. Pull-to-refresh on #mainScroll
