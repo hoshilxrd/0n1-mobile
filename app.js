@@ -3840,15 +3840,131 @@
       images: imgs
     });
     inp.value = '';
+    autoSizeTextarea(inp);
     state.draftTaskImages[kind] = [];
     markHubDirty(p);
     renderDetail();
   }
 
-  $('ideaAddInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addTask('ideas'); } });
-  $('bugAddInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addTask('bugs'); } });
+  $('ideaAddInput').addEventListener('input', e => autoSizeTextarea(e.target));
+  $('bugAddInput').addEventListener('input', e => autoSizeTextarea(e.target));
+  $('ideaAddInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addTask('ideas'); } });
+  $('bugAddInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addTask('bugs'); } });
   $('ideaSendBtn').addEventListener('click', () => addTask('ideas'));
   $('bugSendBtn').addEventListener('click', () => addTask('bugs'));
+
+  // iOS Drag & Drop (dragging screenshot thumbnail from bottom-left corner) + Clipboard image paste
+  function extractMediaFilesFromTransfer(dt) {
+    if (!dt) return [];
+    const out = [];
+    const seen = new Set();
+    const pushIfMedia = f => {
+      if (!f) return;
+      const t = String(f.type || '').toLowerCase();
+      const isMedia = t.startsWith('image/') || t.startsWith('video/') || /\.(png|jpe?g|webp|gif|heic|mp4|mov|webm|m4v|mkv)$/i.test(f.name || '');
+      if (!isMedia) return;
+      const k = `${f.name || ''}|${f.size}|${t}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push(f);
+    };
+    for (const f of [...(dt.files || [])]) pushIfMedia(f);
+    for (const it of [...(dt.items || [])]) {
+      if (it.kind === 'file') pushIfMedia(it.getAsFile());
+    }
+    return out;
+  }
+
+  function bindMobileDropAndPaste(el, onFiles) {
+    if (!el || el._dropPasteBound) return;
+    el._dropPasteBound = true;
+    const onDrag = e => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      el.classList.add('drop-active');
+    };
+    el.addEventListener('dragenter', onDrag);
+    el.addEventListener('dragover', onDrag);
+    el.addEventListener('dragleave', e => {
+      if (e.target === el || !el.contains(e.relatedTarget)) el.classList.remove('drop-active');
+    });
+    el.addEventListener('drop', async e => {
+      el.classList.remove('drop-active');
+      const files = extractMediaFilesFromTransfer(e.dataTransfer);
+      if (!files.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      await onFiles(files);
+    });
+    el.addEventListener('paste', async e => {
+      const files = extractMediaFilesFromTransfer(e.clipboardData);
+      if (!files.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      await onFiles(files);
+    });
+  }
+
+  async function attachDroppedTaskFiles(kind, files) {
+    const p = getSelectedProject();
+    if (!p || !files.length) return;
+    showToast(files.some(f => f.type?.startsWith('video/')) ? 'Обработка видео...' : 'Прикрепляю скрин...');
+    let changed = false;
+    for (const f of files) {
+      const rel = await stageMediaFile(f, 'project', p.id, true);
+      if (!rel) continue;
+      state.draftTaskImages[kind].push(rel);
+      changed = true;
+    }
+    if (changed) {
+      scheduleSaveCache(['pendingUploads'], 50);
+      scheduleSync(400);
+      renderDraftTaskThumbs(kind);
+    }
+  }
+
+  async function attachDroppedQuickNoteFiles(files) {
+    if (!files.length) return;
+    showToast(files.some(f => f.type?.startsWith('video/')) ? 'Обработка видео...' : 'Прикрепляю скрин...');
+    let changed = false;
+    for (const f of files) {
+      const rel = await stageMediaFile(f, 'project', 'quick-notes', true);
+      if (!rel) continue;
+      state.draftQnMedia.push(rel);
+      changed = true;
+    }
+    if (changed) {
+      scheduleSaveCache(['pendingUploads'], 50);
+      scheduleSync(400);
+      renderQnDraftThumbs();
+    }
+  }
+
+  async function attachDroppedVaultFiles(files) {
+    if (!files.length) return;
+    showToast(files.some(f => f.type?.startsWith('video/')) ? 'Обработка видео...' : 'Прикрепляю скрин...');
+    let changed = false;
+    for (const f of files) {
+      const rel = await stageMediaFile(f, 'vault', 'general', true);
+      if (!rel) continue;
+      state.draftVaultMedia.push(rel);
+      changed = true;
+    }
+    if (changed) {
+      scheduleSaveCache(['pendingUploads'], 50);
+      scheduleSync(400);
+      renderVaultDraftThumbs();
+    }
+  }
+
+  bindMobileDropAndPaste($('ideaAddRow'), files => attachDroppedTaskFiles('ideas', files));
+  bindMobileDropAndPaste($('ideaAddInput'), files => attachDroppedTaskFiles('ideas', files));
+  bindMobileDropAndPaste($('bugAddRow'), files => attachDroppedTaskFiles('bugs', files));
+  bindMobileDropAndPaste($('bugAddInput'), files => attachDroppedTaskFiles('bugs', files));
+  bindMobileDropAndPaste($('qnBottomDock'), attachDroppedQuickNoteFiles);
+  bindMobileDropAndPaste($('qnNewInput'), attachDroppedQuickNoteFiles);
+  bindMobileDropAndPaste(document.querySelector('.vault-composer'), attachDroppedVaultFiles);
+  bindMobileDropAndPaste($('vaultNewBody'), attachDroppedVaultFiles);
 
   $('ideaAttachBtn').addEventListener('click', () => {
     state.pendingTaskPhotoTarget = { kind: 'ideas', taskId: '__draft__' };
@@ -4327,6 +4443,8 @@
       let startY = 0, startX = 0, pulling = false, pullPx = 0;
       scroller.addEventListener('touchstart', e => {
         if (e.touches.length !== 1 || state.syncing || scroller.scrollTop > 1) return;
+        const tgt = e.target;
+        if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable)) return;
         startY = e.touches[0].clientY;
         startX = e.touches[0].clientX;
         if (startX <= 28 && state.view === 'detail') return;
@@ -4386,6 +4504,8 @@
       let sx = 0, sy = 0, active = false, dx = 0;
       scroller.addEventListener('touchstart', e => {
         if (state.view !== 'detail' || e.touches.length !== 1) return;
+        const tgt = e.target;
+        if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable)) return;
         const t = e.touches[0];
         if (t.clientX > 28) return;
         sx = t.clientX;
