@@ -78,7 +78,7 @@
 }
 
 html {
-  height: 100vh;
+  height: 100%;
   background-color: #0d0d0e;
   color-scheme: dark;
   overflow: hidden;
@@ -86,7 +86,7 @@ html {
 
 body {
   width: 100%;
-  height: 100vh;
+  height: 100%;
   background-color: #0d0d0e;
   color: var(--text);
   font-family: var(--font);
@@ -98,105 +98,73 @@ body {
   touch-action: manipulation;
 }
 
-/* Solid dark plate behind iOS 26/27 status bar to block Liquid Glass gray/white edge bleed */
-@media (display-mode: standalone) {
-  body::before {
-    content: '';
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: env(safe-area-inset-top, 0px);
-    background-color: #0d0d0e;
-    z-index: 90;
-    pointer-events: none;
-  }
-}
-
 .hidden {
   display: none !important;
 }
 
-/* ==================== Fast CMD Scramble Boot Overlay ==================== */
+/* ==================== Ultra-Light Splash (Variant B: 120ms dot + 0N1) ==================== */
 .boot-overlay {
   position: fixed;
   inset: 0;
   z-index: 9999;
-  background: var(--bg-main);
+  background: #0d0d0e;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
   opacity: 1;
-  transition: opacity 0.16s ease;
+  transition: opacity 0.14s ease;
   pointer-events: none;
 }
 .boot-overlay.done {
   opacity: 0;
   pointer-events: none;
 }
-.boot-terminal {
-  width: min(300px, 100%);
-  font-family: var(--mono);
-  font-size: 13px;
-  line-height: 1.85;
-  letter-spacing: 0.04em;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.boot-head {
-  font-size: 11.5px;
-  color: var(--muted);
-  margin-bottom: 6px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--line);
-  min-height: 22px;
-}
-.boot-row {
-  display: flex;
+.boot-splash {
+  display: inline-flex;
   align-items: center;
   gap: 10px;
-  min-height: 24px;
 }
-.boot-key {
-  width: 56px;
-  color: var(--muted-2);
-  font-size: 11.5px;
-  flex-shrink: 0;
+.boot-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.55);
+  animation: bootPulse 0.7s ease-in-out infinite;
 }
-.boot-sep {
-  color: var(--muted-2);
-  opacity: 0.6;
-}
-.boot-val {
+.boot-logo {
+  font-family: var(--mono);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
   color: var(--text);
-  white-space: pre;
 }
-.boot-val .c { color: var(--muted-2); }
-.boot-val .c.ok { color: var(--text); }
-.boot-access.granted .c.ok {
-  color: var(--green);
-  text-shadow: 0 0 12px rgba(52, 209, 122, 0.45);
+@keyframes bootPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.86); }
 }
 
-/* ==================== App Shell & Safe Area (Full 100vh Edge-to-Edge on iOS PWA) ==================== */
+/* ==================== App Shell & Safe Area (Zero Top Blur on iOS 26) ==================== */
 .mobile-shell {
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 100vh;
-  min-height: 100vh;
-  background: var(--bg-main);
+  height: 100dvh;
+  height: var(--app-vh, 100dvh);
+  min-height: 0;
+  background: #0d0d0e;
+  overflow: hidden;
 }
 
 .topbar {
   position: relative;
-  z-index: 50;
+  z-index: 60;
   flex-shrink: 0;
-  padding: calc(env(safe-area-inset-top, 0px) + 10px) 15px 11px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 15px 11px;
   background-color: #0d0d0e;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -461,8 +429,8 @@ body {
 .proj-row {
   width: 100%;
   text-align: left;
-  background: #17171a;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #141417;
+  border: 1px solid rgba(255, 255, 255, 0.055);
   border-radius: var(--r-row);
   padding: 12px 13px;
   display: flex;
@@ -1345,6 +1313,9 @@ body {
   border-top: 1px solid var(--line);
   gap: 6px;
 }
+body.kb-open .bottom-nav {
+  display: none !important;
+}
 .bnav-btn {
   position: relative;
   display: flex;
@@ -1357,22 +1328,26 @@ body {
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease, border-color 0.12s ease;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), border-color 0.16s ease, box-shadow 0.16s ease;
 }
 .bnav-btn:active {
-  transform: scale(0.94);
+  transform: scale(0.91);
 }
 .bnav-btn svg {
   width: 21px;
   height: 21px;
+  transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .bnav-btn.active {
   color: var(--text);
   background: var(--fill-2);
 }
+.bnav-btn.active svg {
+  transform: scale(1.06);
+}
 .bnav-btn.bnav-qn {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   color: var(--text);
 }
 .bnav-btn.bnav-qn svg {
@@ -1383,6 +1358,7 @@ body {
   background: var(--text);
   border-color: var(--text);
   color: #0b0b0c;
+  box-shadow: 0 0 16px rgba(255, 255, 255, 0.16);
 }
 .bnav-qn-badge {
   position: absolute;
@@ -1819,6 +1795,7 @@ body {
 .limit-modal-box {
   max-height: 88dvh;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 .limit-modal-head {
   display: flex;
@@ -1828,34 +1805,37 @@ body {
 }
 .limit-icon-picker {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 .limit-icon-opt {
-  height: 40px;
+  height: 38px;
+  min-width: 0;
+  overflow: hidden;
   border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--muted);
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 0 6px;
+  gap: 4px;
+  padding: 0 5px;
   cursor: pointer;
 }
 .limit-icon-opt svg {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   flex-shrink: 0;
 }
 .limit-icon-opt span {
   font-family: var(--font);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 .limit-icon-opt.active {
   background: var(--fill-2);
@@ -1864,8 +1844,11 @@ body {
 }
 .limit-two-col {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+.limit-two-col .modal-field {
+  min-width: 0;
 }
 .limit-win-editor {
   display: flex;
@@ -2000,67 +1983,115 @@ body {
   border-color: rgba(255, 90, 95, 0.3);
 }
 
-/* Quick Notes Mobile View */
-.qn-head-row {
+/* Pull-to-Refresh Bar */
+.ptr-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-.qn-search-mini {
-  flex: 1;
-  max-width: 170px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 13px;
-  outline: none;
-}
-.qn-search-mini:focus {
-  border-color: var(--line-strong);
-}
-.qn-composer {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.qn-area {
-  min-height: 68px;
-  font-size: 15px;
-  line-height: 1.5;
-}
-.qn-composer-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
-}
-.qn-hint {
+  justify-content: center;
+  gap: 7px;
+  height: 0;
+  overflow: hidden;
+  opacity: 0;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--muted);
-  line-height: 1.3;
+  transition: height 0.18s ease, opacity 0.18s ease;
+}
+.ptr-bar.dragging {
+  transition: none;
+}
+.ptr-bar.ready {
+  color: var(--text);
+}
+.ptr-bar.loading {
+  height: 36px;
+  opacity: 1;
+  color: var(--blue);
+}
+.ptr-ico {
+  display: inline-block;
+  transition: transform 0.15s ease;
+}
+.ptr-bar.ready .ptr-ico {
+  transform: rotate(180deg);
+}
+.ptr-bar.loading .ptr-ico {
+  animation: spin 0.75s linear infinite;
+}
+
+/* Content-visibility performance on long lists */
+.vault-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 130px;
+}
+.limit-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 140px;
+}
+
+/* Quick Notes Mobile View (Clean Cards + Swipe + Bottom Messenger Dock) */
+.qn-search-wrap {
+  margin-bottom: 2px;
 }
 .qn-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
+  gap: 7px;
 }
+.swipe-row {
+  position: relative;
+  overflow: hidden;
+  border-radius: 11px;
+}
+.swipe-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: stretch;
+  z-index: 1;
+}
+.swipe-act-btn {
+  border: 0;
+  padding: 0 13px;
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+.swipe-act-btn.move {
+  background: #23232a;
+  color: var(--text);
+}
+.swipe-act-btn.del {
+  background: #c83238;
+  color: #fff;
+}
+.swipe-content {
+  position: relative;
+  z-index: 2;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+.swipe-content.dragging {
+  transition: none;
+}
+
 .qn-item {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  background: #141417;
+  border: 1px solid rgba(255, 255, 255, 0.055);
+  border-radius: 11px;
   padding: 12px 13px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 74px;
 }
 .qn-text {
   font-size: 14.5px;
@@ -2084,13 +2115,35 @@ body {
 .qn-acts {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  gap: 4px;
+}
+.qn-micro-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.qn-micro-btn:active {
+  background: var(--fill-1);
+  color: var(--text);
+}
+.qn-micro-btn svg {
+  width: 13px;
+  height: 13px;
 }
 .qn-move-panel {
-  margin-top: 8px;
+  margin-top: 4px;
   padding-top: 8px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -2098,10 +2151,106 @@ body {
 .qn-move-kinds {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px;
+  gap: 5px;
 }
 .qn-move-projs {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+}
+
+/* Pinned Bottom Quick Note Dock (Messenger Style) */
+.qn-bottom-dock {
+  flex-shrink: 0;
+  background: #131315;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+body.kb-open .qn-bottom-dock {
+  padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+}
+.qn-dock-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 7px;
+  max-width: 680px;
+  width: 100%;
+  margin: 0 auto;
+}
+.qn-dock-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.qn-dock-btn:active {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text);
+}
+.qn-dock-btn svg {
+  width: 17px;
+  height: 17px;
+}
+.qn-dock-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  max-height: 112px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #18181c;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.38;
+  resize: none;
+  outline: none;
+}
+.qn-dock-input:focus {
+  border-color: rgba(255, 255, 255, 0.24);
+}
+.qn-dock-input::placeholder {
+  color: var(--muted);
+}
+.qn-dock-send {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--text);
+  color: #0b0b0c;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.1s ease, opacity 0.12s ease;
+}
+.qn-dock-send:active {
+  transform: scale(0.92);
+}
+.qn-dock-send svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Task row swipe integration */
+.task-li.swipe-row {
+  padding: 0;
+  border-radius: 9px;
+}
+.task-li .swipe-content {
+  background: var(--card);
+  padding: 8px 2px;
 }
