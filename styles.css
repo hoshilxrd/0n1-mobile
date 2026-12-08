@@ -1338,34 +1338,74 @@ body {
 .bottom-nav {
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  padding: 8px 8px max(env(safe-area-inset-bottom, 0px), 22px);
+  grid-template-columns: repeat(5, 1fr);
+  align-items: center;
+  padding: 8px 10px max(env(safe-area-inset-bottom, 0px), 22px);
   background: #131315;
   border-top: 1px solid var(--line);
-  gap: 4px;
+  gap: 6px;
 }
 .bnav-btn {
+  position: relative;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 7px 4px;
+  height: 42px;
+  padding: 0;
   border-radius: 10px;
   border: 0;
   background: transparent;
   color: var(--muted);
-  font: 500 11px var(--font);
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease, border-color 0.12s ease;
+}
+.bnav-btn:active {
+  transform: scale(0.94);
 }
 .bnav-btn svg {
-  width: 20px;
-  height: 20px;
+  width: 21px;
+  height: 21px;
 }
 .bnav-btn.active {
   color: var(--text);
   background: var(--fill-2);
+}
+.bnav-btn.bnav-qn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+}
+.bnav-btn.bnav-qn svg {
+  width: 22px;
+  height: 22px;
+}
+.bnav-btn.bnav-qn.active {
+  background: var(--text);
+  border-color: var(--text);
+  color: #0b0b0c;
+}
+.bnav-qn-badge {
+  position: absolute;
+  top: 4px;
+  right: 7px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.bnav-btn.bnav-qn.active .bnav-qn-badge {
+  background: rgba(11, 11, 12, 0.16);
+  color: #0b0b0c;
 }
 
 /* ==================== Modals & Lightbox ==================== */
