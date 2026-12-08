@@ -1816,6 +1816,7 @@
     $('viewVault').classList.toggle('hidden', v !== 'vault');
     $('viewQuickNotes')?.classList.toggle('hidden', v !== 'quickNotes');
     $('qnBottomDock')?.classList.toggle('hidden', v !== 'quickNotes');
+    document.body.classList.toggle('in-qn', v === 'quickNotes');
     $('viewSync').classList.toggle('hidden', v !== 'sync');
 
     const inDetail = v === 'detail';
