@@ -16,7 +16,7 @@
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=18" />
+  <link rel="stylesheet" href="styles.css?v=19" />
 </head>
 <body>
   <!-- Ultra-light 120ms Splash (dot + 0N1) -->
@@ -142,9 +142,9 @@
           </div>
           <ul class="task-ul" id="ideasList"></ul>
           <div class="draft-thumbs hidden" id="ideaDraftThumbs"></div>
-          <div class="task-add-row">
+          <div class="task-add-row" id="ideaAddRow">
             <span class="task-bullet" style="background:var(--purple)"></span>
-            <input class="task-add-input" id="ideaAddInput" type="text" placeholder="Новая идея..." enterkeyhint="done" />
+            <textarea class="task-add-input" id="ideaAddInput" rows="1" placeholder="Новая идея..." enterkeyhint="send"></textarea>
             <button type="button" class="attach-btn" id="ideaAttachBtn" aria-label="Прикрепить фото">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
             </button>
@@ -160,9 +160,9 @@
           </div>
           <ul class="task-ul" id="bugsList"></ul>
           <div class="draft-thumbs hidden" id="bugDraftThumbs"></div>
-          <div class="task-add-row">
+          <div class="task-add-row" id="bugAddRow">
             <span class="task-bullet" style="background:var(--red)"></span>
-            <input class="task-add-input" id="bugAddInput" type="text" placeholder="Записать баг..." enterkeyhint="done" />
+            <textarea class="task-add-input" id="bugAddInput" rows="1" placeholder="Записать баг..." enterkeyhint="send"></textarea>
             <button type="button" class="attach-btn" id="bugAttachBtn" aria-label="Прикрепить фото">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
             </button>
@@ -495,6 +495,6 @@
   <!-- Toast Bar -->
   <div class="toast-bar hidden" id="toastBar"></div>
 
-  <script src="app.js?v=18" defer></script>
+  <script src="app.js?v=19" defer></script>
 </body>
 </html>
