@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark" />
   <meta name="theme-color" content="#0d0d0e" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <meta name="apple-mobile-web-app-title" content="0N1 Hub" />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=3" />
@@ -16,16 +16,14 @@
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=16" />
+  <link rel="stylesheet" href="styles.css?v=17" />
 </head>
 <body>
-  <!-- Fast Cinematic CMD Scramble Boot Screen (no password prompt, ~0.7s) -->
+  <!-- Ultra-light 120ms Splash (dot + 0N1) -->
   <div class="boot-overlay" id="bootOverlay" aria-hidden="true">
-    <div class="boot-terminal">
-      <div class="boot-head" id="bootHead"></div>
-      <div class="boot-row"><span class="boot-key">USER</span><span class="boot-sep">&gt;</span><span class="boot-val" id="bootUser"></span></div>
-      <div class="boot-row"><span class="boot-key">PASS</span><span class="boot-sep">&gt;</span><span class="boot-val" id="bootPass"></span></div>
-      <div class="boot-row"><span class="boot-key">ACCESS</span><span class="boot-sep">&gt;</span><span class="boot-val boot-access" id="bootAccess"></span></div>
+    <div class="boot-splash">
+      <span class="boot-dot"></span>
+      <span class="boot-logo">0N1</span>
     </div>
   </div>
 
@@ -57,6 +55,11 @@
 
     <!-- Main Scrollable Viewport -->
     <main class="main-scroll" id="mainScroll">
+      <!-- Pull-to-refresh indicator -->
+      <div class="ptr-bar" id="ptrBar" aria-hidden="true">
+        <span class="ptr-ico" id="ptrIco">↓</span>
+        <span id="ptrText">Потяни для синка</span>
+      </div>
       <!-- ==================== VIEW 1: PROJECTS LIST ==================== -->
       <section class="view-pane" id="viewProjects">
         <div class="search-wrap">
@@ -240,23 +243,13 @@
         </div>
       </section>
 
-      <!-- ==================== VIEW 2B: QUICK NOTES (AI READABLE) ==================== -->
+      <!-- ==================== VIEW 2B: QUICK NOTES (AI READABLE, BOTTOM COMPOSER) ==================== -->
       <section class="view-pane hidden" id="viewQuickNotes">
-        <div class="qn-head-row">
-          <span class="tag-mono">ИИ читает · без заголовка</span>
-          <input class="qn-search-mini" id="qnSearchInput" type="search" placeholder="Поиск..." autocomplete="off" />
-        </div>
-
-        <div class="card qn-composer">
-          <textarea class="clean-area qn-area" id="qnNewInput" rows="3" placeholder="Напиши мысль или идею — только текст и медиа..."></textarea>
-          <div class="draft-thumbs hidden" id="qnDraftThumbs"></div>
-          <div class="qn-composer-foot">
-            <button type="button" class="action-chip" id="qnDraftMediaBtn">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-              <span>Медиа</span>
-            </button>
-            <button type="button" class="btn-primary sm" id="qnAddBtn">Сохранить</button>
-          </div>
+        <div class="search-wrap qn-search-wrap hidden" id="qnSearchWrap">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7" /><line x1="20" y1="20" x2="16.2" y2="16.2" />
+          </svg>
+          <input class="search-input" id="qnSearchInput" type="search" placeholder="Поиск по квик-заметкам..." autocomplete="off" />
         </div>
 
         <div class="qn-list" id="qnList"></div>
@@ -352,6 +345,20 @@
         </div>
       </section>
     </main>
+
+    <!-- Pinned Bottom Quick Note Composer (Messenger-style, right under thumb) -->
+    <div class="qn-bottom-dock hidden" id="qnBottomDock">
+      <div class="draft-thumbs hidden" id="qnDraftThumbs"></div>
+      <div class="qn-dock-row">
+        <button type="button" class="qn-dock-btn" id="qnDraftMediaBtn" aria-label="Прикрепить фото или видео">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+        </button>
+        <textarea class="qn-dock-input" id="qnNewInput" rows="1" placeholder="Мысль или идея для ИИ..."></textarea>
+        <button type="button" class="qn-dock-send" id="qnAddBtn" aria-label="Сохранить">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/></svg>
+        </button>
+      </div>
+    </div>
 
     <!-- Bottom Tab Navigation (clean flat icon-only bar with centered CMD Quick Note) -->
     <nav class="bottom-nav" id="bottomNav" aria-label="Навигация">
@@ -488,6 +495,6 @@
   <!-- Toast Bar -->
   <div class="toast-bar hidden" id="toastBar"></div>
 
-  <script src="app.js?v=16" defer></script>
+  <script src="app.js?v=17" defer></script>
 </body>
 </html>
