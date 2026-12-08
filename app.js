@@ -1792,8 +1792,6 @@
     const inDetail = v === 'detail';
     $('backToListBtn').classList.toggle('hidden', !inDetail);
     $('topbarBrand').classList.toggle('hidden', inDetail);
-    $('topQuickNotesBtn')?.classList.toggle('hidden', inDetail);
-    $('topQuickNotesBtn')?.classList.toggle('active', v === 'quickNotes');
 
     const titles = { projects: '0N1 Hub', limits: 'Лимиты AI', vault: 'Личные заметки', quickNotes: 'Квик-заметки', sync: 'Синхронизация' };
     if (titles[v]) $('topbarTitleText').textContent = titles[v];
@@ -1801,7 +1799,7 @@
     const navView = v === 'detail' ? 'projects' : v;
     const navEl = $('bottomNav');
     if (navEl) {
-      const idxMap = { projects: '0', limits: '1', vault: '2', sync: '3' };
+      const idxMap = { projects: '0', limits: '1', quickNotes: '2', vault: '3', sync: '4' };
       navEl.dataset.activeIdx = idxMap[navView] || '0';
     }
     document.querySelectorAll('#bottomNav .bnav-btn').forEach(b => {
@@ -3338,7 +3336,7 @@
   }
 
   function updateQuickNotesBadge() {
-    const b = $('topQuickNotesBadge');
+    const b = $('bottomQuickNotesBadge');
     if (!b) return;
     const cnt = (state.hubData.quickNotes || []).length;
     b.textContent = String(cnt);
@@ -3555,6 +3553,10 @@
       if (v === 'projects') {
         state.selectedId = null;
         setView('projects');
+      } else if (v === 'quickNotes') {
+        const alreadyOpen = state.view === 'quickNotes';
+        setView('quickNotes');
+        if (alreadyOpen) $('qnNewInput')?.focus();
       } else {
         setView(v);
       }
@@ -4079,13 +4081,6 @@
   }
 
   // Quick Notes Events
-  $('topQuickNotesBtn')?.addEventListener('click', () => {
-    if (state.view === 'quickNotes') setView('projects');
-    else {
-      setView('quickNotes');
-      setTimeout(() => $('qnNewInput')?.focus(), 40);
-    }
-  });
   $('qnNewInput')?.addEventListener('input', e => autoSizeTextarea(e.target));
   $('qnSearchInput')?.addEventListener('input', e => {
     state.qnSearch = e.target.value || '';
