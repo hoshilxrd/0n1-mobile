@@ -1898,35 +1898,34 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Topbar Quick Notes CMD Button */
+/* Topbar Quick Notes CMD Button (clean frameless glyph) */
 .topbar-qn-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  height: 28px;
-  min-width: 28px;
-  padding: 0 7px;
-  margin-left: 8px;
-  border-radius: 7px;
-  border: 1px solid var(--line);
-  background: var(--fill-1);
-  color: var(--text-2);
+  gap: 3px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 4px;
+  margin-left: 4px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.14s, color 0.14s, border-color 0.14s, transform 0.1s;
+  transition: color 0.14s, background 0.14s, transform 0.1s;
 }
 .topbar-qn-btn:active {
-  transform: scale(0.95);
+  transform: scale(0.92);
 }
 .topbar-qn-btn.active {
-  background: rgba(255, 255, 255, 0.14);
+  background: transparent;
   color: var(--text);
-  border-color: rgba(255, 255, 255, 0.28);
 }
 .topbar-qn-cnt {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -2046,4 +2045,23 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
+}
+.qn-move-panel {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qn-move-kinds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.qn-move-projs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
 }
