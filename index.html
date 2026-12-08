@@ -16,7 +16,7 @@
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=13" />
+  <link rel="stylesheet" href="styles.css?v=14" />
 </head>
 <body>
   <!-- Fast Cinematic CMD Scramble Boot Screen (no password prompt, ~0.7s) -->
@@ -41,6 +41,10 @@
           <span class="brand-dot"></span>
           <span id="topbarTitleText">0N1 Hub</span>
         </div>
+        <button type="button" class="topbar-qn-btn" id="topQuickNotesBtn" aria-label="Квик-заметки для ИИ" title="Квик-заметки для ИИ">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 10 12 5 16"/><line x1="12.5" y1="16" x2="18.5" y2="16"/></svg>
+          <span class="topbar-qn-cnt hidden" id="topQuickNotesBadge">0</span>
+        </button>
       </div>
       <div class="topbar-right">
         <span class="sync-pill" id="topSyncPill" title="Статус синхронизации">
@@ -182,6 +186,7 @@
         <div class="limits-toolbar">
           <div class="limits-toolbar-left">
             <span class="tag-mono limits-sync-tag" id="limitsSyncTag">Island X · Live</span>
+            <span class="tag-mono limits-week-total hidden" id="limitsWeekTotal"></span>
           </div>
           <div class="limits-toolbar-right">
             <button type="button" class="mini-bell-btn" id="limitsPushBtn" aria-label="Уведомления о сбросах" title="Уведомления о сбросах 5ч / 7д">
@@ -236,6 +241,28 @@
 
         <div class="signature-row">
           <div class="scramble-sign" id="scrambleSignVault" role="button" tabindex="0"></div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 2B: QUICK NOTES (AI READABLE) ==================== -->
+      <section class="view-pane hidden" id="viewQuickNotes">
+        <div class="qn-head-row">
+          <span class="tag-mono">ИИ читает · без заголовка</span>
+          <input class="qn-search-mini" id="qnSearchInput" type="search" placeholder="Поиск..." autocomplete="off" />
+        </div>
+
+        <div class="card qn-composer">
+          <textarea class="clean-area qn-area" id="qnNewInput" rows="3" placeholder="Напиши мысль или идею — только текст..."></textarea>
+          <div class="qn-composer-foot">
+            <span class="qn-hint">Скажи ИИ: «го обсудим идею &lt;слово&gt;»</span>
+            <button type="button" class="btn-primary sm" id="qnAddBtn">Сохранить</button>
+          </div>
+        </div>
+
+        <div class="qn-list" id="qnList"></div>
+
+        <div class="signature-row">
+          <div class="scramble-sign" id="scrambleSignQn" role="button" tabindex="0"></div>
         </div>
       </section>
 
@@ -304,18 +331,19 @@
         <details class="card share-guide-card" open>
           <summary class="card-eyebrow share-guide-sum">
             <span>Команды iOS (без Safari)</span>
-            <span class="tag-mono">2 шортката ▾</span>
+            <span class="tag-mono">3 шортката ▾</span>
           </summary>
           <ol class="guide-steps">
-            <li>Нажми <strong>Скопировать токен</strong> (один и тот же для обеих команд) → скачай нужную команду → <strong>Сохранить в Файлы</strong> → открой файл → вставь токен → <strong>Добавить команду</strong>.</li>
-            <li><strong>0N1 Hub</strong> — полный (Тема → Заголовок → Описание). <strong>0N1 Quick</strong> — моментальный из буфера в «Разное» (текст сразу без окон с 1-й строкой в заголовке; для ссылки 1 быстрое окошко описания).</li>
+            <li>Нажми <strong>Скопировать токен</strong> (один и тот же для всех команд) → скачай нужную команду → <strong>Сохранить в Файлы</strong> → открой файл → вставь токен → <strong>Добавить команду</strong>.</li>
+            <li><strong>0N1 Note</strong> — быстрая текстовая заметка без заголовка для ИИ. <strong>0N1 Hub</strong> — полная личная заметка. <strong>0N1 Quick</strong> — 1 тап из буфера в «Разное».</li>
           </ol>
           <div class="share-copy-col">
             <button type="button" class="action-chip share-tok-btn" id="copyShortcutTokenBtn">Скопировать токен</button>
             <div class="share-copy-row">
-              <button type="button" class="btn-primary sm" id="installShortcutBtn">0N1 Hub (полный)</button>
+              <button type="button" class="btn-primary sm" id="installNoteShortcutBtn">0N1 Note (ИИ)</button>
               <button type="button" class="btn-primary sm" id="installQuickShortcutBtn">0N1 Quick (1 тап)</button>
             </div>
+            <button type="button" class="action-chip share-tok-btn" id="installShortcutBtn">0N1 Hub (полный)</button>
           </div>
         </details>
 
@@ -347,7 +375,7 @@
   </div>
 
   <!-- Hidden File Inputs (iPhone Photo Library / Camera / Video) -->
-  <input type="file" id="taskPhotoPicker" accept="image/*" multiple class="hidden" />
+  <input type="file" id="taskPhotoPicker" accept="image/*,video/*" multiple class="hidden" />
   <input type="file" id="vaultMediaPicker" accept="image/*,video/*" multiple class="hidden" />
 
   <!-- Add Project Sheet Modal -->
@@ -460,6 +488,6 @@
   <!-- Toast Bar -->
   <div class="toast-bar hidden" id="toastBar"></div>
 
-  <script src="app.js?v=13" defer></script>
+  <script src="app.js?v=14" defer></script>
 </body>
 </html>
