@@ -139,6 +139,7 @@
     syncConfig: null, // { repo, token }
     vaultPassphrase: '',
     syncing: false,
+    syncQueued: false,
     uploadingMedia: null, // { current, total }
     lastVisCheckAt: 0,
     lastSyncAt: '',
@@ -1124,9 +1125,13 @@
     saveLocalCache(keys).catch(() => {});
   }
 
-  function scheduleSync(delayMs = 1000) {
+  function scheduleSync(delayMs = 500) {
     updateSyncIndicators();
     if (!state.syncConfig) return;
+    if (state.syncing) {
+      state.syncQueued = true;
+      return;
+    }
     clearTimeout(state.syncTimer);
     state.syncTimer = setTimeout(() => {
       if (navigator.onLine) syncNow(false);
@@ -1169,7 +1174,7 @@
       if (await checkRemoteHeadChanged(false)) {
         syncNow(false);
       }
-    }, 12000);
+    }, 3000);
   }
 
   async function syncNow(manual = false) {
@@ -1183,7 +1188,10 @@
       if (manual) showToast('Нет сети — изменения сохранены оффлайн');
       return;
     }
-    if (state.syncing) return;
+    if (state.syncing) {
+      state.syncQueued = true;
+      return;
+    }
 
     flushPendingCache();
     state.syncing = true;
@@ -1283,38 +1291,7 @@
       if (decJobs.length > 0) await Promise.all(decJobs);
       if (!vaultUnlocked) limitsUnlocked = false;
 
-      // 2. Flush queued offline photos/videos with live topbar progress
-      if (state.pendingUploads.length > 0) {
-        const remaining = [];
-        const total = state.pendingUploads.length;
-        let idx = 0;
-        for (const item of state.pendingUploads) {
-          idx++;
-          const isVaultMedia = String(item.remotePath || '').startsWith('media/vault/');
-          if (isVaultMedia && !vaultUnlocked) {
-            remaining.push(item);
-            continue;
-          }
-          const blob = await DB.get('media', item.remotePath);
-          if (!blob) continue;
-          state.uploadingMedia = { current: idx, total };
-          updateSyncIndicators();
-          try {
-            let buf = new Uint8Array(await blob.arrayBuffer());
-            if (isVaultMedia && pass) {
-              buf = await VaultCrypto.encryptMedia(buf, pass);
-            }
-            await ghPutBytes(repo, token, item.remotePath, buf, null, `Upload from iPhone: ${item.remotePath}`);
-          } catch {
-            remaining.push(item);
-          }
-        }
-        state.uploadingMedia = null;
-        state.pendingUploads = remaining;
-        updateSyncIndicators();
-      }
-
-      // 3. Drain Apple Shortcuts inbox (quick_note always; vault notes only when vault is unlocked)
+      // 2. Drain Apple Shortcuts inbox (quick_note always; vault notes only when vault is unlocked)
       const inboxRes = await drainRemoteInbox(repo, token, vaultUnlocked);
 
       const normHub = d => JSON.stringify({ ...d, updatedAt: '', devHubRoot: '' });
@@ -1396,6 +1373,37 @@
         state.fileEtags['sync/ai-limits.json'] = { etag: null, sha: r.sha, encrypted: !!pass };
       } else if (!remLimitsRes.notModified && remLimitsRes.sha) {
         state.fileEtags['sync/ai-limits.json'] = { etag: remLimitsRes.etag, sha: remLimitsRes.sha, encrypted: remoteLimitsWasEncrypted };
+      }
+
+      // 3. Flush queued offline photos/videos AFTER JSON push so ideas/bugs/quickNotes land on PC in ~1s!
+      if (state.pendingUploads.length > 0) {
+        const remaining = [];
+        const total = state.pendingUploads.length;
+        let idx = 0;
+        for (const item of state.pendingUploads) {
+          idx++;
+          const isVaultMedia = String(item.remotePath || '').startsWith('media/vault/');
+          if (isVaultMedia && !vaultUnlocked) {
+            remaining.push(item);
+            continue;
+          }
+          const blob = await DB.get('media', item.remotePath);
+          if (!blob) continue;
+          state.uploadingMedia = { current: idx, total };
+          updateSyncIndicators();
+          try {
+            let buf = new Uint8Array(await blob.arrayBuffer());
+            if (isVaultMedia && pass) {
+              buf = await VaultCrypto.encryptMedia(buf, pass);
+            }
+            await ghPutBytes(repo, token, item.remotePath, buf, null, `Upload from iPhone: ${item.remotePath}`);
+          } catch {
+            remaining.push(item);
+          }
+        }
+        state.uploadingMedia = null;
+        state.pendingUploads = remaining;
+        updateSyncIndicators();
       }
 
       if (inboxRes.quickToDelete.length > 0) {
@@ -1481,6 +1489,10 @@
       updateSyncIndicators();
       // Fixed: refresh HEAD ETag/SHA AFTER state.syncing = false so next poll returns 304 instead of phantom full sync!
       if (shouldRefreshHead) checkRemoteHeadChanged(true).catch(() => {});
+      if (state.syncQueued) {
+        state.syncQueued = false;
+        if (navigator.onLine) setTimeout(() => syncNow(false), 120);
+      }
     }
   }
 
@@ -1811,6 +1823,8 @@
 
     state.view = v;
     document.body.classList.remove('kb-open');
+    const sh = document.querySelector('.mobile-shell');
+    if (sh) { sh.style.height = ''; sh.style.minHeight = ''; sh.style.transform = ''; }
     $('viewProjects').classList.toggle('hidden', v !== 'projects');
     $('viewDetail').classList.toggle('hidden', v !== 'detail');
     $('viewLimits')?.classList.toggle('hidden', v !== 'limits');
@@ -1862,7 +1876,7 @@
     return (state.hubData.projects || []).find(p => p.id === state.selectedId) || null;
   }
 
-  function markHubDirty(proj = null, debounceMs = 200) {
+  function markHubDirty(proj = null, debounceMs = 150) {
     const now = new Date().toISOString();
     if (proj) proj.updatedAt = now;
     state.hubData.updatedAt = now;
@@ -1870,7 +1884,7 @@
     state.hubEditGen++;
     state.viewDirty.projects = true;
     scheduleSaveCache(['hubData', 'dirty'], debounceMs);
-    scheduleSync(350);
+    scheduleSync(150);
   }
 
   function markVaultDirty(debounceMs = 280) {
@@ -3551,7 +3565,7 @@
 
       if (Array.isArray(note.images) && note.images.length > 0) {
         const thumbs = document.createElement('div');
-        thumbs.className = 'task-thumbs';
+        thumbs.className = 'media-thumbs';
         note.images.forEach((rel, imgIdx) => {
           thumbs.appendChild(buildThumb(rel, 'project', () => {
             note.images.splice(imgIdx, 1);
@@ -3875,26 +3889,38 @@
     return out;
   }
 
+  function clearAllDropActive() {
+    document.querySelectorAll('.drop-active').forEach(x => x.classList.remove('drop-active'));
+  }
+  window.addEventListener('dragend', clearAllDropActive, true);
+  window.addEventListener('drop', () => setTimeout(clearAllDropActive, 30), true);
+
   function bindMobileDropAndPaste(el, onFiles) {
     if (!el || el._dropPasteBound) return;
     el._dropPasteBound = true;
+    let leaveTimer = null;
     const onDrag = e => {
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      clearTimeout(leaveTimer);
       el.classList.add('drop-active');
     };
     el.addEventListener('dragenter', onDrag);
     el.addEventListener('dragover', onDrag);
     el.addEventListener('dragleave', e => {
-      if (e.target === el || !el.contains(e.relatedTarget)) el.classList.remove('drop-active');
+      if (e.target === el || !el.contains(e.relatedTarget)) {
+        leaveTimer = setTimeout(() => el.classList.remove('drop-active'), 40);
+      }
     });
     el.addEventListener('drop', async e => {
-      el.classList.remove('drop-active');
+      clearTimeout(leaveTimer);
+      clearAllDropActive();
       const files = extractMediaFilesFromTransfer(e.dataTransfer);
       if (!files.length) return;
       e.preventDefault();
       e.stopPropagation();
       await onFiles(files);
+      clearAllDropActive();
     });
     el.addEventListener('paste', async e => {
       const files = extractMediaFilesFromTransfer(e.clipboardData);
@@ -3958,13 +3984,9 @@
   }
 
   bindMobileDropAndPaste($('ideaAddRow'), files => attachDroppedTaskFiles('ideas', files));
-  bindMobileDropAndPaste($('ideaAddInput'), files => attachDroppedTaskFiles('ideas', files));
   bindMobileDropAndPaste($('bugAddRow'), files => attachDroppedTaskFiles('bugs', files));
-  bindMobileDropAndPaste($('bugAddInput'), files => attachDroppedTaskFiles('bugs', files));
   bindMobileDropAndPaste($('qnBottomDock'), attachDroppedQuickNoteFiles);
-  bindMobileDropAndPaste($('qnNewInput'), attachDroppedQuickNoteFiles);
   bindMobileDropAndPaste(document.querySelector('.vault-composer'), attachDroppedVaultFiles);
-  bindMobileDropAndPaste($('vaultNewBody'), attachDroppedVaultFiles);
 
   $('ideaAttachBtn').addEventListener('click', () => {
     state.pendingTaskPhotoTarget = { kind: 'ideas', taskId: '__draft__' };
@@ -4407,13 +4429,51 @@
     }
   });
 
-  // One-handed gestures (Pull-to-Refresh, Edge-Swipe Back, Safe Keyboard Bottom-Nav Hide)
+  // One-handed gestures (Pull-to-Refresh, Edge-Swipe Back, Safe Keyboard Layout)
   function setupMobileGestures() {
-    // 1. Hide bottom nav ONLY while an input/textarea is actively focused (NEVER resize root 100vh!)
+    const shell = document.querySelector('.mobile-shell');
+    const resetShellHeight = () => {
+      document.body.classList.remove('kb-open');
+      if (shell) {
+        shell.style.height = '';
+        shell.style.minHeight = '';
+        shell.style.transform = '';
+      }
+      window.scrollTo(0, 0);
+    };
+    const fitShellAboveKeyboard = () => {
+      if (!document.body.classList.contains('kb-open') || !shell) return;
+      const vv = window.visualViewport;
+      if (!vv) return;
+      const kbDelta = window.innerHeight - vv.height;
+      if (kbDelta > 100) {
+        // Fit shell strictly into visible area above keyboard so header & notes never scroll off-screen!
+        const h = Math.round(vv.height);
+        const top = Math.max(0, Math.round(vv.offsetTop));
+        shell.style.height = `${h}px`;
+        shell.style.minHeight = `${h}px`;
+        shell.style.transform = top ? `translate3d(0,${top}px,0)` : '';
+      } else {
+        resetShellHeight();
+      }
+    };
+
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => {
+        if (document.body.classList.contains('kb-open')) fitShellAboveKeyboard();
+        else resetShellHeight();
+      });
+      window.visualViewport.addEventListener('scroll', () => {
+        if (document.body.classList.contains('kb-open')) fitShellAboveKeyboard();
+      });
+    }
+
     document.addEventListener('focusin', e => {
       const t = e.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
         document.body.classList.add('kb-open');
+        setTimeout(fitShellAboveKeyboard, 60);
+        setTimeout(fitShellAboveKeyboard, 260);
       }
     });
     const clearKb = () => {
@@ -4421,16 +4481,15 @@
         const a = document.activeElement;
         const stillEditing = a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable);
         if (!stillEditing) {
-          document.body.classList.remove('kb-open');
-          window.scrollTo(0, 0);
+          resetShellHeight();
+          setTimeout(resetShellHeight, 260);
         }
       }, 90);
     };
     document.addEventListener('focusout', clearKb);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        document.body.classList.remove('kb-open');
-        window.scrollTo(0, 0);
+        resetShellHeight();
       }
     });
 
