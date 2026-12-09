@@ -2283,3 +2283,268 @@ body.in-qn .toast-bar {
   background: var(--card);
   padding: 8px 2px;
 }
+
+/* ==================== New Year Light Theme (4 independent mobile toggles) ==================== */
+.winter-snow-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 45;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+body.winter-on.winter-fx-snow .winter-snow-canvas {
+  opacity: 1;
+}
+
+.winter-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.winter-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+.winter-icon-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.winter-icon-btn.active {
+  color: #dff0ff;
+  background: rgba(214, 236, 255, 0.12);
+  border-color: rgba(214, 236, 255, 0.24);
+}
+.winter-icon-btn.active svg {
+  filter: drop-shadow(0 0 6px rgba(196, 228, 255, 0.45));
+}
+
+.winter-popover {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 56px);
+  right: 14px;
+  width: 244px;
+  background: #151518;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 11px;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.76), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+  z-index: 160;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transform-origin: top right;
+  animation: winterPopIn 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes winterPopIn {
+  from { opacity: 0; transform: translateY(-4px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.winter-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 1px 2px;
+}
+.winter-pop-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 13px var(--font);
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+.winter-pop-title svg {
+  color: #cfe8ff;
+}
+.winter-pop-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 0 -2px;
+}
+.winter-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: opacity 0.18s ease;
+}
+.winter-pop-list.dimmed {
+  opacity: 0.46;
+}
+.winter-opt-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  font: 400 13px var(--font);
+  cursor: pointer;
+  text-align: left;
+}
+.winter-opt-row:active {
+  background: var(--fill-2);
+  color: var(--text);
+}
+
+/* Rounded-rectangle switches (6px radius, no pills) */
+.winter-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: #232328;
+  padding: 2px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+.winter-switch.small {
+  width: 32px;
+  height: 18px;
+  border-radius: 5.5px;
+}
+.winter-switch-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: #8a8a94;
+  transform: translateX(0);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease;
+}
+.winter-switch.small .winter-switch-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 3.5px;
+}
+.winter-switch.on {
+  background: #e6f2ff;
+  border-color: rgba(230, 242, 255, 0.9);
+}
+.winter-switch.on .winter-switch-thumb {
+  background: #0d0d0e;
+  transform: translateX(16px);
+}
+.winter-switch.small.on .winter-switch-thumb {
+  transform: translateX(14px);
+}
+.winter-pop-foot {
+  padding: 4px 2px 0;
+  border-top: 1px solid var(--line);
+  font: 400 11px var(--font);
+  color: var(--muted-2);
+}
+
+/* Module 1: Santa Hat on "0" of "0N1 Hub" + Splash "0N1" */
+.m-brand-zero,
+.m-splash-zero {
+  position: relative;
+  display: inline-block;
+}
+.winter-hat-svg {
+  display: none;
+  position: absolute;
+  width: 16px;
+  height: 13px;
+  left: -3.5px;
+  top: -7.5px;
+  transform: rotate(-14deg);
+  transform-origin: 55% 88%;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+}
+.winter-hat-svg.splash-hat {
+  width: 20px;
+  height: 16px;
+  left: -6px;
+  top: -9px;
+}
+body.winter-on.winter-fx-hat .winter-hat-svg {
+  display: block;
+}
+.winter-hat-svg.bob {
+  animation: winterHatBob 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes winterHatBob {
+  0% { transform: rotate(-16deg) translateY(0); }
+  35% { transform: rotate(-25deg) translateY(-1.8px); }
+  70% { transform: rotate(-10deg) translateY(0.4px); }
+  100% { transform: rotate(-16deg) translateY(0); }
+}
+
+/* Module 3: Dew Garland under topbar hairline */
+.winter-garland {
+  display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -14px;
+  height: 14px;
+  pointer-events: none;
+  z-index: 55;
+  overflow: hidden;
+}
+body.winter-on.winter-fx-garland .winter-garland {
+  display: block;
+}
+.winter-garland-svg {
+  width: 100%;
+  height: 14px;
+  display: block;
+}
+.wg-wire {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.09);
+  stroke-width: 0.85;
+}
+.wg-bulb {
+  opacity: 0.42;
+  animation: wgBreathe var(--dur, 4s) ease-in-out var(--del, 0s) infinite;
+}
+.wg-bulb.warm {
+  fill: #ffd27d;
+  filter: drop-shadow(0 0 3.5px rgba(255, 210, 125, 0.68));
+}
+.wg-bulb.ice {
+  fill: #d8eeff;
+  filter: drop-shadow(0 0 3px rgba(210, 236, 255, 0.58));
+}
+@keyframes wgBreathe {
+  0%, 100% { opacity: 0.28; }
+  50% { opacity: 0.92; }
+}
+
+/* Module 4: Subtle Winter Details (frosted active tab + bottom nav + snowy by 0N1) */
+body.winter-on.winter-fx-details .tab-indicator {
+  background: linear-gradient(180deg, #ffffff 0%, #edf6ff 100%);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.95) inset, 0 0 12px rgba(194, 228, 255, 0.22);
+}
+body.winter-on.winter-fx-details .bnav-btn.active {
+  background: linear-gradient(180deg, #ffffff 0%, #eef6ff 100%);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.95) inset, 0 0 12px rgba(196, 228, 255, 0.24);
+}
+body.winter-on.winter-fx-details .brand-dot,
+body.winter-on.winter-fx-details .boot-dot {
+  background: #eaf5ff;
+  box-shadow: 0 0 10px rgba(206, 234, 255, 0.68);
+}
+body.winter-on.winter-fx-details .scramble-sign::after {
+  content: '❄';
+  display: inline-block;
+  margin-left: 5px;
+  font-size: 9.5px;
+  line-height: 1;
+  color: rgba(206, 233, 255, 0.62);
+  vertical-align: middle;
+}
