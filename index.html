@@ -16,20 +16,23 @@
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=21" />
+  <link rel="stylesheet" href="styles.css?v=22" />
 </head>
 <body>
+  <canvas class="winter-snow-canvas" id="winterSnowCanvas" aria-hidden="true"></canvas>
+
   <!-- Ultra-light 120ms Splash (dot + 0N1) -->
   <div class="boot-overlay" id="bootOverlay" aria-hidden="true">
     <div class="boot-splash">
       <span class="boot-dot"></span>
-      <span class="boot-logo">0N1</span>
+      <span class="boot-logo"><span class="m-splash-zero">0<svg class="winter-hat-svg splash-hat" viewBox="0 0 24 20" fill="none" aria-hidden="true"><defs><linearGradient id="whRedSp" x1="2" y1="14" x2="18" y2="2" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#c4323b"/><stop offset="1" stop-color="#e3545d"/></linearGradient></defs><path d="M3.2 14.2C4.2 7.8 9.2 3.4 15.6 4.0C17.8 4.2 19.6 5.4 20.6 7.0C17.4 6.6 15.0 8.2 14.3 11.4L14.0 14.2H3.2Z" fill="url(#whRedSp)"/><rect x="1.8" y="13.2" width="13.8" height="3.8" rx="1.9" fill="#f3f5f8"/><circle cx="20.4" cy="7.5" r="2.5" fill="#f3f5f8"/></svg></span>N1</span>
     </div>
   </div>
 
   <div class="mobile-shell">
     <!-- Top Header Bar (respects iPhone 16 Dynamic Island safe-area) -->
     <header class="topbar">
+      <div class="winter-garland" id="winterGarland" aria-hidden="true"></div>
       <div class="topbar-left">
         <button type="button" class="back-btn hidden" id="backToListBtn" aria-label="Назад">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -37,10 +40,61 @@
         </button>
         <div class="brand-title" id="topbarBrand">
           <span class="brand-dot"></span>
-          <span id="topbarTitleText">0N1 Hub</span>
+          <span id="topbarBrandLogo"><span class="m-brand-zero">0<svg class="winter-hat-svg" viewBox="0 0 24 20" fill="none" aria-hidden="true"><defs><linearGradient id="whRedMob" x1="2" y1="14" x2="18" y2="2" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#c4323b"/><stop offset="1" stop-color="#e3545d"/></linearGradient></defs><path d="M3.2 14.2C4.2 7.8 9.2 3.4 15.6 4.0C17.8 4.2 19.6 5.4 20.6 7.0C17.4 6.6 15.0 8.2 14.3 11.4L14.0 14.2H3.2Z" fill="url(#whRedMob)"/><rect x="1.8" y="13.2" width="13.8" height="3.8" rx="1.9" fill="#f3f5f8"/><circle cx="20.4" cy="7.5" r="2.5" fill="#f3f5f8"/></svg></span>N1 Hub</span>
+          <span id="topbarTitleText" class="hidden">0N1 Hub</span>
         </div>
       </div>
       <div class="topbar-right">
+        <div class="winter-menu-wrap" id="winterMenuWrap">
+          <button type="button" class="icon-btn winter-icon-btn" id="winterThemeBtn" aria-label="Новогодняя тема" aria-expanded="false" aria-controls="winterPopover">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="2.5" x2="12" y2="21.5" />
+              <line x1="3.8" y1="7.25" x2="20.2" y2="16.75" />
+              <line x1="20.2" y1="7.25" x2="3.8" y2="16.75" />
+              <polyline points="9.5 5 12 7.2 14.5 5" />
+              <polyline points="9.5 19 12 16.8 14.5 19" />
+              <polyline points="5.2 10.6 7.8 9.6 7.5 6.8" />
+              <polyline points="18.8 13.4 16.2 14.4 16.5 17.2" />
+              <polyline points="16.5 6.8 16.2 9.6 18.8 10.6" />
+              <polyline points="7.5 17.2 7.8 14.4 5.2 13.4" />
+            </svg>
+          </button>
+          <div class="winter-popover hidden" id="winterPopover" role="dialog" aria-label="Новогодняя тема">
+            <div class="winter-pop-head">
+              <span class="winter-pop-title">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="2.5" x2="12" y2="21.5" />
+                  <line x1="3.8" y1="7.25" x2="20.2" y2="16.75" />
+                  <line x1="20.2" y1="7.25" x2="3.8" y2="16.75" />
+                </svg>
+                <span>Новогодняя тема</span>
+              </span>
+              <button type="button" class="winter-switch" id="winterMasterToggle" role="switch" aria-checked="false" aria-label="Включить новогоднюю тему">
+                <span class="winter-switch-thumb"></span>
+              </button>
+            </div>
+            <div class="winter-pop-sep"></div>
+            <div class="winter-pop-list" id="winterSubList">
+              <button type="button" class="winter-opt-row" data-winter-key="hat">
+                <span class="winter-opt-label">Шапочка на 0N1</span>
+                <span class="winter-switch small" role="switch" aria-checked="true"><span class="winter-switch-thumb"></span></span>
+              </button>
+              <button type="button" class="winter-opt-row" data-winter-key="snow">
+                <span class="winter-opt-label">Снег на фоне</span>
+                <span class="winter-switch small" role="switch" aria-checked="true"><span class="winter-switch-thumb"></span></span>
+              </button>
+              <button type="button" class="winter-opt-row" data-winter-key="garland">
+                <span class="winter-opt-label">Гирлянда-роса</span>
+                <span class="winter-switch small" role="switch" aria-checked="true"><span class="winter-switch-thumb"></span></span>
+              </button>
+              <button type="button" class="winter-opt-row" data-winter-key="details">
+                <span class="winter-opt-label">Зимние детали</span>
+                <span class="winter-switch small" role="switch" aria-checked="true"><span class="winter-switch-thumb"></span></span>
+              </button>
+            </div>
+            <div class="winter-pop-foot">Синхронизируется с ПК</div>
+          </div>
+        </div>
         <span class="sync-pill" id="topSyncPill" title="Статус синхронизации">
           <span class="sync-dot" id="topSyncDot"></span>
           <span id="topSyncLabel">—</span>
@@ -495,6 +549,6 @@
   <!-- Toast Bar -->
   <div class="toast-bar hidden" id="toastBar"></div>
 
-  <script src="app.js?v=21" defer></script>
+  <script src="app.js?v=22" defer></script>
 </body>
 </html>
