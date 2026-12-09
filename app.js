@@ -105,6 +105,9 @@
     hubData: {
       schemaVersion: 2,
       updatedAt: new Date().toISOString(),
+      settings: {
+        winter: { enabled: false, hat: true, snow: true, garland: true, sphere: true, details: true, updatedAt: '' }
+      },
       projects: [],
       deletedTaskIds: [],
       deletedProjectIds: [],
@@ -185,10 +188,271 @@
   }
 
   // =========================================================
+  // 2b. New Year Light Theme Controller (4 mobile toggles + PC sync)
+  // =========================================================
+  function normalizeWinter(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    return {
+      enabled: !!src.enabled,
+      hat: src.hat !== false,
+      snow: src.snow !== false,
+      garland: src.garland !== false,
+      sphere: src.sphere !== false,
+      details: src.details !== false,
+      updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : ''
+    };
+  }
+
+  function mergeWinterSettings(localW, remoteW) {
+    const loc = normalizeWinter(localW);
+    if (!remoteW || typeof remoteW !== 'object') return loc;
+    const rem = normalizeWinter(remoteW);
+    const remHas = !!rem.updatedAt;
+    const locHas = !!loc.updatedAt;
+    const pickRem = (remHas && !locHas) || (remHas && locHas && cmpIso(rem.updatedAt, loc.updatedAt) > 0);
+    return pickRem ? rem : loc;
+  }
+
+  const winterCtrl = (() => {
+    const LS_KEY = '0n1_winter_v1';
+    const MOB_KEYS = ['hat', 'snow', 'garland', 'details'];
+    const wrap = $('winterMenuWrap');
+    const btn = $('winterThemeBtn');
+    const pop = $('winterPopover');
+    const masterBtn = $('winterMasterToggle');
+    const subList = $('winterSubList');
+    const garlandEl = $('winterGarland');
+    const snowCanvas = $('winterSnowCanvas');
+    const rows = [...document.querySelectorAll('.winter-opt-row[data-winter-key]')];
+
+    let current = normalizeWinter(null);
+    let popOpen = false;
+    let snowRaf = 0;
+    let snowLastTs = 0;
+    let flakes = [];
+    let snowW = 0, snowH = 0, snowDpr = 1;
+    let garlandW = 0;
+    let resizeTimer = null;
+
+    function readCache() {
+      try {
+        const raw = localStorage.getItem(LS_KEY);
+        if (raw) current = normalizeWinter(JSON.parse(raw));
+      } catch { }
+    }
+
+    function writeCache() {
+      try { localStorage.setItem(LS_KEY, JSON.stringify(current)); } catch { }
+    }
+
+    function buildGarland() {
+      if (!garlandEl) return;
+      const w = Math.max(280, Math.round(window.innerWidth || 390));
+      if (garlandW === w && garlandEl.childElementCount > 0) return;
+      garlandW = w;
+      const span = 98;
+      const arches = Math.max(3, Math.ceil(w / span));
+      const step = w / arches;
+      let pathD = 'M 0 0.5';
+      const bulbs = [];
+      let seed = 2027;
+      const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+
+      for (let i = 0; i < arches; i++) {
+        const x0 = i * step;
+        const x1 = (i + 1) * step;
+        const xm = (x0 + x1) * 0.5;
+        const sag = 8 + (i % 2 === 0 ? 1.6 : 0.4);
+        pathD += ` Q ${xm.toFixed(1)} ${sag.toFixed(1)} ${x1.toFixed(1)} 0.5`;
+
+        const stops = [0.27, 0.5, 0.74];
+        for (const t of stops) {
+          const mt = 1 - t;
+          const bx = mt * mt * x0 + 2 * mt * t * xm + t * t * x1;
+          const by = mt * mt * 0.5 + 2 * mt * t * sag + t * t * 0.5 + 1.1;
+          const ice = rand() < 0.22;
+          const r = ice ? 1.2 : (1.35 + rand() * 0.4);
+          const dur = (3.1 + rand() * 2.3).toFixed(2);
+          const del = (-rand() * 4.2).toFixed(2);
+          bulbs.push(`<circle class="wg-bulb ${ice ? 'ice' : 'warm'}" cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="${r.toFixed(2)}" style="--dur:${dur}s;--del:${del}s"/>`);
+        }
+      }
+      garlandEl.innerHTML = `<svg class="winter-garland-svg" viewBox="0 0 ${w} 14" preserveAspectRatio="none"><path class="wg-wire" d="${pathD}"/>${bulbs.join('')}</svg>`;
+    }
+
+    function resizeSnow() {
+      if (!snowCanvas) return;
+      snowW = Math.max(1, window.innerWidth || 390);
+      snowH = Math.max(1, window.innerHeight || 844);
+      snowDpr = Math.min(2, window.devicePixelRatio || 1);
+      snowCanvas.width = Math.round(snowW * snowDpr);
+      snowCanvas.height = Math.round(snowH * snowDpr);
+      if (!flakes.length) {
+        flakes = Array.from({ length: 20 }, (_, i) => ({
+          x: Math.random() * snowW,
+          y: Math.random() * snowH,
+          r: 1.0 + (i % 3) * 0.5 + Math.random() * 0.35,
+          vy: 16 + (i % 3) * 7 + Math.random() * 6,
+          amp: 7 + Math.random() * 11,
+          freq: 0.45 + Math.random() * 0.55,
+          phase: Math.random() * Math.PI * 2,
+          alpha: 0.20 + (i % 3) * 0.11 + Math.random() * 0.10
+        }));
+      }
+    }
+
+    function stopSnow(clear = false) {
+      if (snowRaf) { cancelAnimationFrame(snowRaf); snowRaf = 0; }
+      if (clear && snowCanvas) {
+        const ctx = snowCanvas.getContext('2d');
+        if (ctx) ctx.clearRect(0, 0, snowCanvas.width, snowCanvas.height);
+      }
+    }
+
+    function shouldRunSnow() {
+      const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      return !!(snowCanvas && current.enabled && current.snow && document.visibilityState === 'visible' && !reduced);
+    }
+
+    function tickSnow(now) {
+      snowRaf = 0;
+      if (!shouldRunSnow()) return;
+      const dt = snowLastTs ? Math.min(0.06, (now - snowLastTs) / 1000) : 0.016;
+      snowLastTs = now;
+      const ctx = snowCanvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(snowDpr, 0, 0, snowDpr, 0, 0);
+      ctx.clearRect(0, 0, snowW, snowH);
+      const tSec = now * 0.001;
+      for (let i = 0; i < flakes.length; i++) {
+        const f = flakes[i];
+        f.y += f.vy * dt;
+        const x = f.x + Math.sin(tSec * f.freq + f.phase) * f.amp;
+        if (f.y > snowH + 8) { f.y = -8; f.x = Math.random() * snowW; }
+        ctx.beginPath();
+        ctx.arc(x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(228, 242, 255, ${f.alpha.toFixed(3)})`;
+        ctx.fill();
+      }
+      snowRaf = requestAnimationFrame(tickSnow);
+    }
+
+    function syncSnow() {
+      if (shouldRunSnow()) {
+        if (!snowW || !flakes.length) resizeSnow();
+        if (!snowRaf) { snowLastTs = 0; snowRaf = requestAnimationFrame(tickSnow); }
+      } else {
+        stopSnow(!(current.enabled && current.snow));
+      }
+    }
+
+    function syncUi() {
+      document.body.classList.toggle('winter-on', !!current.enabled);
+      for (const k of MOB_KEYS) document.body.classList.toggle(`winter-fx-${k}`, !!current[k]);
+      if (btn) btn.classList.toggle('active', !!current.enabled);
+      if (masterBtn) {
+        masterBtn.classList.toggle('on', !!current.enabled);
+        masterBtn.setAttribute('aria-checked', String(!!current.enabled));
+      }
+      if (subList) subList.classList.toggle('dimmed', !current.enabled);
+      for (const row of rows) {
+        const k = row.dataset.winterKey;
+        const sw = row.querySelector('.winter-switch');
+        const on = !!current[k];
+        if (sw) {
+          sw.classList.toggle('on', on);
+          sw.setAttribute('aria-checked', String(on));
+        }
+      }
+      if (current.enabled && current.garland) buildGarland();
+      syncSnow();
+    }
+
+    function commitLocal() {
+      current.updatedAt = new Date().toISOString();
+      state.hubData.settings = state.hubData.settings && typeof state.hubData.settings === 'object' ? state.hubData.settings : {};
+      state.hubData.settings.winter = { ...current };
+      state.dirtyHub = true;
+      state.hubEditGen++;
+      writeCache();
+      syncUi();
+      scheduleSaveCache(['hubData', 'dirty'], 120);
+      scheduleSync(350);
+    }
+
+    function setOpen(o) {
+      if (!pop || !btn) return;
+      popOpen = !!o;
+      pop.classList.toggle('hidden', !popOpen);
+      btn.setAttribute('aria-expanded', String(popOpen));
+    }
+
+    btn?.addEventListener('click', e => {
+      e.stopPropagation();
+      setOpen(!popOpen);
+    });
+    pop?.addEventListener('click', e => e.stopPropagation());
+    masterBtn?.addEventListener('click', () => {
+      current.enabled = !current.enabled;
+      commitLocal();
+    });
+    rows.forEach(row => {
+      row.addEventListener('click', () => {
+        const key = row.dataset.winterKey;
+        if (!MOB_KEYS.includes(key)) return;
+        current[key] = !current[key];
+        commitLocal();
+      });
+    });
+
+    $('topbarBrand')?.addEventListener('click', () => {
+      if (!current.enabled || !current.hat || state.view !== 'projects') return;
+      const hat = document.querySelector('#topbarBrandLogo .winter-hat-svg');
+      if (!hat) return;
+      hat.classList.remove('bob');
+      void hat.offsetWidth;
+      hat.classList.add('bob');
+    });
+
+    document.addEventListener('click', e => {
+      if (popOpen && wrap && !wrap.contains(e.target)) setOpen(false);
+    });
+    document.addEventListener('visibilitychange', () => syncSnow());
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        if (current.enabled && current.garland) { garlandW = 0; buildGarland(); }
+        if (current.enabled && current.snow) resizeSnow();
+      }, 150);
+    });
+
+    readCache();
+    syncUi();
+
+    return {
+      isDetailsOn: () => !!(current.enabled && current.details),
+      close: () => setOpen(false),
+      syncFromHubData() {
+        const w = state.hubData && state.hubData.settings && state.hubData.settings.winter;
+        if (!w || typeof w !== 'object') return;
+        const merged = mergeWinterSettings(current, w);
+        current = merged;
+        state.hubData.settings.winter = { ...current };
+        writeCache();
+        syncUi();
+      }
+    };
+  })();
+
+  // =========================================================
   // 3. Fast CMD Scramble Boot (~0.7s, NO password prompt) & Signature
   // =========================================================
   const GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%*&/+=<>';
-  const randGlyph = () => GLYPHS[(Math.random() * GLYPHS.length) | 0];
+  const WINTER_GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789*+=/✦❄✧❄✦*';
+  const randGlyph = () => {
+    const pool = winterCtrl.isDetailsOn() ? WINTER_GLYPHS : GLYPHS;
+    return pool[(Math.random() * pool.length) | 0];
+  };
 
   function scrambleLine(el, target, durationMs, delayMs) {
     return new Promise(resolve => {
@@ -854,11 +1118,17 @@
       });
     }
 
+    const mergedSettings = {
+      ...(local.settings || {}),
+      ...(remote.settings || {}),
+      winter: mergeWinterSettings(local.settings?.winter, remote.settings?.winter)
+    };
+
     return {
       schemaVersion: Math.max(local.schemaVersion || 2, remote.schemaVersion || 2),
       devHubRoot: remote.devHubRoot || local.devHubRoot || '',
       updatedAt: new Date().toISOString(),
-      settings: remote.settings || local.settings || {},
+      settings: mergedSettings,
       projects: merged,
       deletedTaskIds: delTasks,
       deletedProjectIds: delProjs,
@@ -1441,6 +1711,7 @@
           state.viewDirty.projects = true;
           state.viewDirty.quickNotes = true;
           keysToSave.push('hubData');
+          winterCtrl.syncFromHubData();
           updateQuickNotesBadge();
         }
         if (state.dirtyHub) { state.dirtyHub = false; keysToSave.push('dirty'); }
@@ -1845,9 +2116,21 @@
     const inDetail = v === 'detail';
     $('backToListBtn').classList.toggle('hidden', !inDetail);
     $('topbarBrand').classList.toggle('hidden', inDetail);
+    winterCtrl.close();
 
     const titles = { projects: '0N1 Hub', limits: 'Лимиты AI', vault: 'Личные заметки', quickNotes: 'Квик-заметки', sync: 'Синхронизация' };
-    if (titles[v]) $('topbarTitleText').textContent = titles[v];
+    const brandLogo = $('topbarBrandLogo');
+    const titleEl = $('topbarTitleText');
+    if (v === 'projects') {
+      brandLogo?.classList.remove('hidden');
+      titleEl?.classList.add('hidden');
+    } else if (titles[v]) {
+      brandLogo?.classList.add('hidden');
+      if (titleEl) {
+        titleEl.textContent = titles[v];
+        titleEl.classList.remove('hidden');
+      }
+    }
 
     const navView = v === 'detail' ? 'projects' : v;
     const navEl = $('bottomNav');
@@ -4659,6 +4942,7 @@
         fastSnap.hubData.quickNotes = Array.isArray(fastSnap.hubData.quickNotes) ? fastSnap.hubData.quickNotes : [];
         fastSnap.hubData.deletedQuickNoteIds = Array.isArray(fastSnap.hubData.deletedQuickNoteIds) ? fastSnap.hubData.deletedQuickNoteIds : [];
         state.hubData = fastSnap.hubData;
+        winterCtrl.syncFromHubData();
       }
       if (fastSnap.limitsData && Array.isArray(fastSnap.limitsData.accounts)) {
         state.limitsData = fastSnap.limitsData;
@@ -4734,6 +5018,7 @@
         hub.quickNotes = Array.isArray(hub.quickNotes) ? hub.quickNotes : [];
         hub.deletedQuickNoteIds = Array.isArray(hub.deletedQuickNoteIds) ? hub.deletedQuickNoteIds : [];
         state.hubData = hub;
+        winterCtrl.syncFromHubData();
       }
       if (vault && Array.isArray(vault.notes)) {
         let healed = false;
