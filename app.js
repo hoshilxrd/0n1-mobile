@@ -4778,6 +4778,18 @@
     });
   }
 
+  const copyRepoBtn = $('copyShortcutRepoBtn');
+  if (copyRepoBtn) {
+    copyRepoBtn.addEventListener('click', () => {
+      if (!state.syncConfig || !state.syncConfig.repo) {
+        showToast('Сначала подключи Sync выше');
+        return;
+      }
+      navigator.clipboard?.writeText(state.syncConfig.repo);
+      showToast(`Репо скопирован: ${state.syncConfig.repo}`);
+    });
+  }
+
   const copyTokBtn = $('copyShortcutTokenBtn');
   if (copyTokBtn) {
     copyTokBtn.addEventListener('click', () => {
