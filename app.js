@@ -1089,7 +1089,8 @@
           category: ((win.category || lose.category || 'Разное') + '').trim() || 'Разное',
           createdAt: win.createdAt || lose.createdAt || new Date().toISOString(),
           updatedAt: maxIso(ln.updatedAt, rn.updatedAt),
-          images: imgs
+          images: imgs,
+          pinned: !!win.pinned
         });
       } else {
         out.push(ln);
@@ -3163,11 +3164,11 @@
     requestAnimationFrame(updateMobileCatPill);
 
     if (state.sortBy === 'name') {
-      list.sort((a, b) => (a.p.name || '').localeCompare(b.p.name || '', 'ru'));
+      list.sort((a, b) => (b.p.pinned ? 1 : 0) - (a.p.pinned ? 1 : 0) || (a.p.name || '').localeCompare(b.p.name || '', 'ru'));
     } else if (state.sortBy === 'ideas') {
-      list.sort((a, b) => (b.oi + b.ob) - (a.oi + a.ob) || (b.ts - a.ts));
+      list.sort((a, b) => (b.p.pinned ? 1 : 0) - (a.p.pinned ? 1 : 0) || ((b.oi + b.ob) - (a.oi + a.ob)) || (b.ts - a.ts));
     } else {
-      list.sort((a, b) => b.ts - a.ts);
+      list.sort((a, b) => (b.p.pinned ? 1 : 0) - (a.p.pinned ? 1 : 0) || (b.ts - a.ts));
     }
 
     const container = $('projectList');
@@ -3766,7 +3767,7 @@
     const cats = state.vaultData.categories && state.vaultData.categories.length
       ? state.vaultData.categories
       : (state.vaultData.categories = [...DEFAULT_CATS]);
-    const notes = state.vaultData.notes || (state.vaultData.notes = []);
+    const notes = [...(state.vaultData.notes || (state.vaultData.notes = []))].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
     const grid = $('vaultGrid');
     grid.innerHTML = '';
     const frag = document.createDocumentFragment();
@@ -3952,7 +3953,7 @@
       if (state.qnActiveCat !== 'Все' && catVal !== state.qnActiveCat) return false;
       if (q && !String(n.text || '').toLowerCase().includes(q) && !catVal.toLowerCase().includes(q)) return false;
       return true;
-    });
+    }).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
     listEl.innerHTML = '';
 
     if (notes.length === 0) {
