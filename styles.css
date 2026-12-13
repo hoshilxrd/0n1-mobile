@@ -2396,6 +2396,34 @@ body.winter-on.winter-fx-snow .winter-snow-canvas {
   background: var(--fill-2);
   color: var(--text);
 }
+.winter-style-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  padding: 2px;
+  margin: 0 4px 4px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  transition: opacity 0.16s ease;
+}
+.winter-style-seg.dimmed {
+  opacity: 0.36;
+  pointer-events: none;
+}
+.winter-style-btn {
+  height: 24px;
+  border: 0;
+  border-radius: 4.5px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 11px var(--font);
+  cursor: pointer;
+}
+.winter-style-btn.active {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text);
+}
 
 /* Rounded-rectangle switches (6px radius, no pills) */
 .winter-switch {
@@ -2521,6 +2549,14 @@ body.winter-on.winter-fx-garland .winter-garland {
 .wg-bulb.ice {
   fill: #d8eeff;
   filter: drop-shadow(0 0 3px rgba(210, 236, 255, 0.58));
+}
+.wg-bulb.white {
+  fill: #f5f8ff;
+  filter: drop-shadow(0 0 3.2px rgba(235, 244, 255, 0.64));
+}
+.wg-bulb.red {
+  fill: #ff5b61;
+  filter: drop-shadow(0 0 3.8px rgba(255, 86, 94, 0.72));
 }
 @keyframes wgBreathe {
   0%, 100% { opacity: 0.28; }
