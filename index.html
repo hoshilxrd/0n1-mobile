@@ -16,7 +16,7 @@
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=25" />
+  <link rel="stylesheet" href="styles.css?v=26" />
 </head>
 <body>
   <canvas class="winter-snow-canvas" id="winterSnowCanvas" aria-hidden="true"></canvas>
@@ -390,11 +390,14 @@
             <span class="tag-mono">3 шортката ▾</span>
           </summary>
           <ol class="guide-steps">
-            <li>Нажми <strong>Скопировать токен</strong> (один и тот же для всех команд) → скачай нужную команду → <strong>Сохранить в Файлы</strong> → открой файл → вставь токен → <strong>Добавить команду</strong>.</li>
-            <li><strong>0N1 Note</strong> — быстрая заметка для ИИ (текст, ссылки, фото и видео, сам определяет тип). <strong>0N1 Hub</strong> — полная личная заметка. <strong>0N1 Quick</strong> — 1 тап из буфера/Поделиться в «Разное» (текст, ссылки, фото и видео).</li>
+            <li>Нажми <strong>Скопировать репо</strong> и <strong>Скопировать токен</strong> → скачай нужную команду → <strong>Сохранить в Файлы</strong> → открой файл → вставь репо и токен → <strong>Добавить команду</strong>.</li>
+            <li><strong>0N1 Note</strong> — быстрая заметка для ИИ (текст, ссылки, фото и видео). <strong>0N1 Quick</strong> — 1 тап в «Разное». <strong>0N1 Hub</strong> — полная личная заметка с выбором категории.</li>
           </ol>
           <div class="share-copy-col">
-            <button type="button" class="action-chip share-tok-btn" id="copyShortcutTokenBtn">Скопировать токен</button>
+            <div class="share-copy-row">
+              <button type="button" class="action-chip" id="copyShortcutRepoBtn">Скопировать репо</button>
+              <button type="button" class="action-chip" id="copyShortcutTokenBtn">Скопировать токен</button>
+            </div>
             <div class="share-copy-row">
               <button type="button" class="btn-primary sm" id="installNoteShortcutBtn">0N1 Note (ИИ)</button>
               <button type="button" class="btn-primary sm" id="installQuickShortcutBtn">0N1 Quick (1 тап)</button>
@@ -559,6 +562,6 @@
   <!-- Toast Bar -->
   <div class="toast-bar hidden" id="toastBar"></div>
 
-  <script src="app.js?v=25" defer></script>
+  <script src="app.js?v=26" defer></script>
 </body>
 </html>
