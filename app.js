@@ -4,6 +4,7 @@
   const $ = id => document.getElementById(id);
   const MAX_VIDEO_BYTES = 24 * 1024 * 1024;
   const DEFAULT_CATS = ['Скиллы', 'Ссылки', 'Промпты', 'Разное'];
+  const DEFAULT_QN_CATS = ['Идеи', 'Рефы', 'Ссылки', 'Разное'];
 
   const CAT_PALETTE = [
     { fg: '#c69bff', bg: 'rgba(198, 155, 255, 0.14)', bd: 'rgba(198, 155, 255, 0.34)' },
@@ -112,6 +113,7 @@
       deletedTaskIds: [],
       deletedProjectIds: [],
       quickNotes: [],
+      quickNoteCategories: [...DEFAULT_QN_CATS],
       deletedQuickNoteIds: []
     },
     vaultData: {
@@ -130,6 +132,8 @@
     vaultComposerCat: 'Ссылки',
     vaultSearch: '',
     qnSearch: '',
+    qnActiveCat: 'Все',
+    qnCatPickNoteId: null,
 
     draftTaskImages: { ideas: [], bugs: [] },
     draftVaultMedia: [],
@@ -205,6 +209,7 @@
       details: src.details !== false,
       garlandStyle: normWinterStyle(src.garlandStyle),
       sphereStyle: normWinterStyle(src.sphereStyle),
+      sphereShape: src.sphereShape === 'tree' ? 'tree' : 'sphere',
       updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : ''
     };
   }
@@ -1081,6 +1086,7 @@
         out.push({
           id: win.id,
           text: win.text || lose.text || '',
+          category: ((win.category || lose.category || 'Разное') + '').trim() || 'Разное',
           createdAt: win.createdAt || lose.createdAt || new Date().toISOString(),
           updatedAt: maxIso(ln.updatedAt, rn.updatedAt),
           images: imgs
@@ -1162,6 +1168,15 @@
       winter: mergeWinterSettings(local.settings?.winter, remote.settings?.winter)
     };
 
+    const qCatSeen = new Set();
+    const qCats = [];
+    for (const c of [...(remote.quickNoteCategories || []), ...(local.quickNoteCategories || [])]) {
+      const t = String(c || '').trim();
+      if (t && !qCatSeen.has(t.toLowerCase())) { qCatSeen.add(t.toLowerCase()); qCats.push(t); }
+    }
+    if (!qCats.length) qCats.push(...DEFAULT_QN_CATS);
+    if (!qCatSeen.has('разное')) qCats.push('Разное');
+
     return {
       schemaVersion: Math.max(local.schemaVersion || 2, remote.schemaVersion || 2),
       devHubRoot: remote.devHubRoot || local.devHubRoot || '',
@@ -1171,6 +1186,7 @@
       deletedTaskIds: delTasks,
       deletedProjectIds: delProjs,
       quickNotes: mergeQuickNotesLists(local.quickNotes, remote.quickNotes, delQuickSet),
+      quickNoteCategories: qCats,
       deletedQuickNoteIds: delQuick
     };
   }
@@ -1343,6 +1359,7 @@
             outQuickNotes.push({
               id: uid('qn'),
               text: qText,
+              category: String(raw.category || '').trim() || 'Разное',
               createdAt: (raw.createdAt || '').trim() || nowIso,
               updatedAt: nowIso,
               images: qImgs
@@ -3879,6 +3896,14 @@
     });
   }
 
+  function getQuickNoteCategories() {
+    let cats = Array.isArray(state.hubData.quickNoteCategories) ? state.hubData.quickNoteCategories.filter(Boolean) : [];
+    if (!cats.length) cats = [...DEFAULT_QN_CATS];
+    if (!cats.some(c => c.toLowerCase() === 'разное')) cats.push('Разное');
+    state.hubData.quickNoteCategories = cats;
+    return cats;
+  }
+
   function renderQuickNotes() {
     state.viewDirty.quickNotes = false;
     updateQuickNotesBadge();
@@ -3886,11 +3911,48 @@
     const listEl = $('qnList');
     if (!listEl) return;
     const allNotes = state.hubData.quickNotes || [];
+    const cats = getQuickNoteCategories();
+    if (state.qnActiveCat !== 'Все' && !cats.includes(state.qnActiveCat)) state.qnActiveCat = 'Все';
+
+    const catsBar = $('qnCatsBar');
+    if (catsBar) {
+      catsBar.innerHTML = '';
+      const mkChip = (label, count) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'qn-cat-chip' + (state.qnActiveCat === label ? ' active' : '');
+        const lblSpan = document.createElement('span');
+        lblSpan.textContent = label;
+        b.appendChild(lblSpan);
+        if (count > 0) {
+          const cntSpan = document.createElement('span');
+          cntSpan.className = 'qn-cat-cnt';
+          cntSpan.textContent = String(count);
+          b.appendChild(cntSpan);
+        }
+        b.addEventListener('click', () => {
+          state.qnActiveCat = label;
+          renderQuickNotes();
+        });
+        return b;
+      };
+      catsBar.appendChild(mkChip('Все', allNotes.length));
+      for (const c of cats) {
+        const cnt = allNotes.filter(n => ((n.category || 'Разное').trim() || 'Разное') === c).length;
+        catsBar.appendChild(mkChip(c, cnt));
+      }
+    }
+
     const q = (state.qnSearch || '').trim().toLowerCase();
     // Hide search bar cleanly when fewer than 5 notes and no active query
     $('qnSearchWrap')?.classList.toggle('hidden', allNotes.length < 5 && !q);
 
-    const notes = allNotes.filter(n => !q || String(n.text || '').toLowerCase().includes(q));
+    const notes = allNotes.filter(n => {
+      const catVal = ((n.category || 'Разное').trim() || 'Разное');
+      if (state.qnActiveCat !== 'Все' && catVal !== state.qnActiveCat) return false;
+      if (q && !String(n.text || '').toLowerCase().includes(q) && !catVal.toLowerCase().includes(q)) return false;
+      return true;
+    });
     listEl.innerHTML = '';
 
     if (notes.length === 0) {
@@ -3976,9 +4038,23 @@
       const foot = document.createElement('div');
       foot.className = 'qn-foot';
 
+      const footLeft = document.createElement('div');
+      footLeft.className = 'qn-foot-left';
+
       const dt = document.createElement('span');
       dt.className = 'qn-date';
       dt.textContent = formatRelDate(note.createdAt);
+
+      const catBtn = document.createElement('button');
+      catBtn.type = 'button';
+      catBtn.className = 'qn-card-cat' + (state.qnCatPickNoteId === note.id ? ' active' : '');
+      catBtn.textContent = ((note.category || 'Разное').trim() || 'Разное');
+      catBtn.addEventListener('click', () => {
+        state.qnCatPickNoteId = state.qnCatPickNoteId === note.id ? null : note.id;
+        renderQuickNotes();
+      });
+
+      footLeft.append(dt, catBtn);
 
       const acts = document.createElement('div');
       acts.className = 'qn-acts';
@@ -4001,8 +4077,29 @@
       moveBtn.addEventListener('click', toggleMove);
 
       acts.append(attBtn, moveBtn);
-      foot.append(dt, acts);
+      foot.append(footLeft, acts);
       card.appendChild(foot);
+
+      if (state.qnCatPickNoteId === note.id) {
+        const pickRow = document.createElement('div');
+        pickRow.className = 'qn-cat-picker';
+        cats.forEach(c => {
+          const cb = document.createElement('button');
+          cb.type = 'button';
+          const curCat = ((note.category || 'Разное').trim() || 'Разное');
+          cb.className = 'action-chip xs' + (curCat === c ? ' active' : '');
+          cb.textContent = c;
+          cb.addEventListener('click', () => {
+            note.category = c;
+            note.updatedAt = new Date().toISOString();
+            state.qnCatPickNoteId = null;
+            markHubDirty(null, 50);
+            renderQuickNotes();
+          });
+          pickRow.appendChild(cb);
+        });
+        card.appendChild(pickRow);
+      }
 
       if (state.qnMoveNoteId === note.id) {
         const panel = document.createElement('div');
@@ -4755,6 +4852,7 @@
     state.hubData.quickNotes.unshift({
       id: uid('qn'),
       text: txt,
+      category: state.qnActiveCat !== 'Все' ? state.qnActiveCat : 'Разное',
       createdAt: nowIso,
       updatedAt: nowIso,
       images: [...state.draftQnMedia]
