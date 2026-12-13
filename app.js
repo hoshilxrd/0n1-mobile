@@ -190,6 +190,10 @@
   // =========================================================
   // 2b. New Year Light Theme Controller (4 mobile toggles + PC sync)
   // =========================================================
+  function normWinterStyle(v) {
+    return v === 'mono' || v === 'festive' ? v : 'warm';
+  }
+
   function normalizeWinter(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
     return {
@@ -199,6 +203,8 @@
       garland: src.garland !== false,
       sphere: src.sphere !== false,
       details: src.details !== false,
+      garlandStyle: normWinterStyle(src.garlandStyle),
+      sphereStyle: normWinterStyle(src.sphereStyle),
       updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : ''
     };
   }
@@ -224,6 +230,7 @@
     const garlandEl = $('winterGarland');
     const snowCanvas = $('winterSnowCanvas');
     const rows = [...document.querySelectorAll('.winter-opt-row[data-winter-key]')];
+    const styleSegs = [...document.querySelectorAll('.winter-style-seg[data-winter-style]')];
 
     let current = normalizeWinter(null);
     let popOpen = false;
@@ -231,7 +238,7 @@
     let snowLastTs = 0;
     let flakes = [];
     let snowW = 0, snowH = 0, snowDpr = 1;
-    let garlandW = 0;
+    let garlandKey = '';
     let resizeTimer = null;
 
     function readCache() {
@@ -245,17 +252,29 @@
       try { localStorage.setItem(LS_KEY, JSON.stringify(current)); } catch { }
     }
 
+    function pickBulbClass(style, idx, rand) {
+      if (style === 'mono') return (idx % 3 === 0) ? 'ice' : 'white';
+      if (style === 'festive') {
+        const m = idx % 3;
+        return m === 0 ? 'warm' : (m === 1 ? 'red' : 'white');
+      }
+      return rand() < 0.24 ? 'ice' : 'warm';
+    }
+
     function buildGarland() {
       if (!garlandEl) return;
       const w = Math.max(280, Math.round(window.innerWidth || 390));
-      if (garlandW === w && garlandEl.childElementCount > 0) return;
-      garlandW = w;
+      const style = normWinterStyle(current.garlandStyle);
+      const nextKey = `${w}:${style}`;
+      if (garlandKey === nextKey && garlandEl.childElementCount > 0) return;
+      garlandKey = nextKey;
       const span = 98;
       const arches = Math.max(3, Math.ceil(w / span));
       const step = w / arches;
       let pathD = 'M 0 0.5';
       const bulbs = [];
       let seed = 2027;
+      let bulbIdx = 0;
       const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 
       for (let i = 0; i < arches; i++) {
@@ -270,11 +289,11 @@
           const mt = 1 - t;
           const bx = mt * mt * x0 + 2 * mt * t * xm + t * t * x1;
           const by = mt * mt * 0.5 + 2 * mt * t * sag + t * t * 0.5 + 1.1;
-          const ice = rand() < 0.22;
-          const r = ice ? 1.2 : (1.35 + rand() * 0.4);
+          const cls = pickBulbClass(style, bulbIdx++, rand);
+          const r = (cls === 'ice' || cls === 'white') ? 1.2 : (1.35 + rand() * 0.4);
           const dur = (3.1 + rand() * 2.3).toFixed(2);
           const del = (-rand() * 4.2).toFixed(2);
-          bulbs.push(`<circle class="wg-bulb ${ice ? 'ice' : 'warm'}" cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="${r.toFixed(2)}" style="--dur:${dur}s;--del:${del}s"/>`);
+          bulbs.push(`<circle class="wg-bulb ${cls}" cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="${r.toFixed(2)}" style="--dur:${dur}s;--del:${del}s"/>`);
         }
       }
       garlandEl.innerHTML = `<svg class="winter-garland-svg" viewBox="0 0 ${w} 14" preserveAspectRatio="none"><path class="wg-wire" d="${pathD}"/>${bulbs.join('')}</svg>`;
@@ -364,6 +383,14 @@
           sw.setAttribute('aria-checked', String(on));
         }
       }
+      for (const seg of styleSegs) {
+        const prop = seg.dataset.winterStyle;
+        const curVal = normWinterStyle(current[prop]);
+        seg.classList.toggle('dimmed', !current.garland);
+        seg.querySelectorAll('.winter-style-btn').forEach(b => {
+          b.classList.toggle('active', b.dataset.val === curVal);
+        });
+      }
       if (current.enabled && current.garland) buildGarland();
       syncSnow();
     }
@@ -404,6 +431,17 @@
         commitLocal();
       });
     });
+    styleSegs.forEach(seg => {
+      const prop = seg.dataset.winterStyle;
+      seg.querySelectorAll('.winter-style-btn').forEach(b => {
+        b.addEventListener('click', () => {
+          const val = normWinterStyle(b.dataset.val);
+          if (current[prop] === val) return;
+          current[prop] = val;
+          commitLocal();
+        });
+      });
+    });
 
     $('topbarBrand')?.addEventListener('click', () => {
       if (!current.enabled || !current.hat || state.view !== 'projects') return;
@@ -421,7 +459,7 @@
     window.addEventListener('resize', () => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
-        if (current.enabled && current.garland) { garlandW = 0; buildGarland(); }
+        if (current.enabled && current.garland) { garlandKey = ''; buildGarland(); }
         if (current.enabled && current.snow) resizeSnow();
       }, 150);
     });
