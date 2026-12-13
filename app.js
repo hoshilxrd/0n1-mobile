@@ -1253,6 +1253,11 @@
     const items = await resp.json();
     if (!Array.isArray(items)) return { outNotes, outQuickNotes, vaultToDelete, quickToDelete };
 
+    const inboxShaMap = new Map();
+    for (const entry of items) {
+      if (entry && entry.path && entry.sha) inboxShaMap.set(String(entry.path).toLowerCase(), entry.sha);
+    }
+
     for (const it of items) {
       if (!it.name || !it.name.toLowerCase().endsWith('.json') || !it.path) continue;
       try {
@@ -1261,9 +1266,29 @@
         const raw = JSON.parse(text);
         const kindNorm = String(raw.kind || '').trim().toLowerCase();
         if (kindNorm === 'quick_note' || kindNorm === 'quicknote' || kindNorm === 'ai_note' || String(it.name).toLowerCase().startsWith('qnote-')) {
-          const qText = String(raw.content || raw.title || '').trim();
+          let qText = String(raw.content || '').trim();
+          const qUrl = String(raw.url || '').trim();
+          if (qUrl && !qText.toLowerCase().includes(qUrl.toLowerCase())) {
+            qText = qText ? `${qUrl}\n${qText}` : qUrl;
+          }
+          if (!qText) qText = String(raw.title || '').trim();
           const qImgs = [];
-          if (raw.mediaBase64) {
+          if (raw.mediaPath) {
+            const mp = String(raw.mediaPath).trim().replace(/^\/+/, '');
+            const blob = await ghGetRawBlob(repo, token, mp);
+            if (blob && blob.size > 0 && blob.size <= MAX_VIDEO_BYTES) {
+              const bytes = new Uint8Array(await blob.arrayBuffer());
+              const extMatch = mp.match(/\.[a-z0-9]+$/i);
+              const ext = (raw.mediaExt || (extMatch ? extMatch[0] : '.jpg')).toLowerCase();
+              const rel = `quick-notes/mob-${Date.now()}-${uid().slice(0, 5)}${ext.startsWith('.') ? ext : '.' + ext}`;
+              const remotePath = `media/attachments/${rel}`;
+              await ghPutBytes(repo, token, remotePath, bytes, null, `Quick note media ${rel}`);
+              await DB.set('media', remotePath, new Blob([bytes], { type: VaultCrypto.mimeFromPath(rel) }));
+              qImgs.push(rel);
+            }
+            const mSha = inboxShaMap.get(mp.toLowerCase());
+            if (mSha) quickToDelete.push({ path: mp, sha: mSha });
+          } else if (raw.mediaBase64) {
             const b64 = String(raw.mediaBase64).replace(/^data:[^,]+,/, '');
             const bytes = base64ToBytes(b64);
             if (bytes.length > 0 && bytes.length <= MAX_VIDEO_BYTES) {
@@ -1299,8 +1324,50 @@
           else if (!contentStr.includes(rawUrl)) contentStr = rawUrl + '\n' + contentStr;
           if (!titleStr) titleStr = extractFirstLineTitle(rawUrl);
         }
+
+        const vaultImgs = [];
+        let resolvedExt = '';
+        if (raw.mediaPath) {
+          const mp = String(raw.mediaPath).trim().replace(/^\/+/, '');
+          const blob = await ghGetRawBlob(repo, token, mp);
+          if (blob && blob.size > 0 && blob.size <= MAX_VIDEO_BYTES) {
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            const extMatch = mp.match(/\.[a-z0-9]+$/i);
+            const ext = (raw.mediaExt || (extMatch ? extMatch[0] : '.jpg')).toLowerCase();
+            resolvedExt = ext.startsWith('.') ? ext : '.' + ext;
+            const rel = `vault-${Date.now()}-${uid().slice(0, 5)}${resolvedExt}`;
+            const remotePath = `media/vault/${rel}`;
+            const uploadBytes = state.vaultPassphrase
+              ? await VaultCrypto.encryptMedia(bytes, state.vaultPassphrase)
+              : bytes;
+            await ghPutBytes(repo, token, remotePath, uploadBytes, null, `Inbox media ${rel}`);
+            await DB.set('media', remotePath, new Blob([bytes], { type: VaultCrypto.mimeFromPath(rel) }));
+            vaultImgs.push(rel);
+          }
+          const mSha = inboxShaMap.get(mp.toLowerCase());
+          if (mSha) vaultToDelete.push({ path: mp, sha: mSha });
+        } else if (raw.mediaBase64) {
+          const b64 = String(raw.mediaBase64).replace(/^data:[^,]+,/, '');
+          const bytes = base64ToBytes(b64);
+          if (bytes.length > 0 && bytes.length <= MAX_VIDEO_BYTES) {
+            const ext = (raw.mediaExt || '.jpg').toLowerCase();
+            resolvedExt = ext.startsWith('.') ? ext : '.' + ext;
+            const rel = `vault-${Date.now()}-${uid().slice(0, 5)}${resolvedExt}`;
+            const remotePath = `media/vault/${rel}`;
+            const uploadBytes = state.vaultPassphrase
+              ? await VaultCrypto.encryptMedia(bytes, state.vaultPassphrase)
+              : bytes;
+            await ghPutBytes(repo, token, remotePath, uploadBytes, null, `Inbox media ${rel}`);
+            await DB.set('media', remotePath, new Blob([bytes], { type: VaultCrypto.mimeFromPath(rel) }));
+            vaultImgs.push(rel);
+          }
+        }
+
+        const isVidMedia = /^\.(mp4|mov|webm|m4v|mkv)$/i.test(resolvedExt);
         if (!titleStr) {
-          titleStr = validUrl ? validUrl : (extractFirstLineTitle(contentStr) || 'Заметка с iPhone');
+          titleStr = validUrl
+            ? validUrl
+            : (extractFirstLineTitle(contentStr) || (vaultImgs.length > 0 ? (isVidMedia ? 'Видео с iPhone' : 'Фото с iPhone') : 'Заметка с iPhone'));
         }
         const note = {
           id: uid('inb'),
@@ -1310,23 +1377,8 @@
           category: (raw.category || '').trim() || (validUrl ? 'Ссылки' : 'Разное'),
           createdAt: (raw.createdAt || '').trim() || todayIso(),
           updatedAt: new Date().toISOString(),
-          images: []
+          images: vaultImgs
         };
-        if (raw.mediaBase64) {
-          const b64 = String(raw.mediaBase64).replace(/^data:[^,]+,/, '');
-          const bytes = base64ToBytes(b64);
-          if (bytes.length > 0 && bytes.length <= MAX_VIDEO_BYTES) {
-            const ext = (raw.mediaExt || '.jpg').toLowerCase();
-            const rel = `vault-${Date.now()}-${uid().slice(0, 5)}${ext.startsWith('.') ? ext : '.' + ext}`;
-            const remotePath = `media/vault/${rel}`;
-            const uploadBytes = state.vaultPassphrase
-              ? await VaultCrypto.encryptMedia(bytes, state.vaultPassphrase)
-              : bytes;
-            await ghPutBytes(repo, token, remotePath, uploadBytes, null, `Inbox media ${rel}`);
-            await DB.set('media', remotePath, new Blob([bytes], { type: VaultCrypto.mimeFromPath(rel) }));
-            note.images.push(rel);
-          }
-        }
         outNotes.push(note);
         vaultToDelete.push({ path: it.path, sha: sha || it.sha });
       } catch { }
@@ -3012,18 +3064,31 @@
     showToast('Аккаунт сохранён');
   }
 
+  function updateMobileCatPill() {
+    const pill = $('catPill');
+    const activeBtn = document.querySelector(`#catTabs button[data-cat="${state.category}"]`) || document.querySelector('#catTabs button');
+    if (!pill || !activeBtn) return;
+    if (activeBtn.offsetWidth > 0) {
+      pill.style.transform = `translate3d(${activeBtn.offsetLeft}px, 0, 0)`;
+      pill.style.width = `${activeBtn.offsetWidth}px`;
+    }
+  }
+
   function renderProjectsList() {
     state.viewDirty.projects = false;
     const projs = state.hubData.projects || [];
     let progCount = 0;
     let extCount = 0;
+    let modsCount = 0;
     const q = state.projSearch.trim().toLowerCase();
     const list = [];
 
     for (const p of projs) {
-      const cat = p.category === 'extensions' ? 'extensions' : 'programs';
+      const catRaw = String(p.category || 'programs').toLowerCase();
+      const cat = (catRaw === 'extensions' || catRaw === 'mods' || catRaw === 'other') ? catRaw : 'programs';
       if (cat === 'extensions') extCount++;
-      else progCount++;
+      else if (cat === 'mods') modsCount++;
+      else if (cat === 'programs') progCount++;
       if (cat !== state.category) continue;
       if (q && !(p.name || '').toLowerCase().includes(q) && !(p.lastChanges || '').toLowerCase().includes(q)) continue;
       let oi = 0, ob = 0;
@@ -3034,11 +3099,13 @@
 
     $('countPrograms').textContent = String(progCount);
     $('countExtensions').textContent = String(extCount);
+    const countModsEl = $('countMods');
+    if (countModsEl) countModsEl.textContent = String(modsCount);
 
-    $('catTabs').classList.toggle('ext-active', state.category === 'extensions');
     document.querySelectorAll('#catTabs button').forEach(b => {
       b.setAttribute('aria-selected', b.dataset.cat === state.category ? 'true' : 'false');
     });
+    requestAnimationFrame(updateMobileCatPill);
 
     if (state.sortBy === 'name') {
       list.sort((a, b) => (a.p.name || '').localeCompare(b.p.name || '', 'ru'));
@@ -4049,13 +4116,14 @@
     btn.addEventListener('click', () => {
       if (state.category === btn.dataset.cat) return;
       state.category = btn.dataset.cat;
-      $('catTabs').classList.toggle('ext-active', state.category === 'extensions');
       document.querySelectorAll('#catTabs button').forEach(b => {
         b.setAttribute('aria-selected', b.dataset.cat === state.category ? 'true' : 'false');
       });
+      updateMobileCatPill();
       requestAnimationFrame(renderProjectsList);
     });
   });
+  window.addEventListener('resize', updateMobileCatPill);
 
   document.querySelectorAll('#sortChips .sort-chip').forEach(btn => {
     btn.addEventListener('click', () => {
