@@ -16,7 +16,7 @@
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=22" />
+  <link rel="stylesheet" href="styles.css?v=23" />
 </head>
 <body>
   <canvas class="winter-snow-canvas" id="winterSnowCanvas" aria-hidden="true"></canvas>
@@ -123,7 +123,7 @@
           <input class="search-input" id="projSearchInput" type="search" placeholder="Поиск проектов..." autocomplete="off" />
         </div>
 
-        <!-- Spring Tab Pill (Programs / Extensions) -->
+        <!-- Spring Tab Pill (Programs / Extensions / Mods) -->
         <nav class="tabs" id="catTabs" role="tablist">
           <span class="tab-indicator" id="catPill"></span>
           <button type="button" role="tab" data-cat="programs" aria-selected="true">
@@ -131,6 +131,9 @@
           </button>
           <button type="button" role="tab" data-cat="extensions" aria-selected="false">
             Расширения <span class="tab-count" id="countExtensions">0</span>
+          </button>
+          <button type="button" role="tab" data-cat="mods" aria-selected="false">
+            Моды <span class="tab-count" id="countMods">0</span>
           </button>
         </nav>
 
@@ -382,7 +385,7 @@
           </summary>
           <ol class="guide-steps">
             <li>Нажми <strong>Скопировать токен</strong> (один и тот же для всех команд) → скачай нужную команду → <strong>Сохранить в Файлы</strong> → открой файл → вставь токен → <strong>Добавить команду</strong>.</li>
-            <li><strong>0N1 Note</strong> — быстрая текстовая заметка без заголовка для ИИ. <strong>0N1 Hub</strong> — полная личная заметка. <strong>0N1 Quick</strong> — 1 тап из буфера в «Разное».</li>
+            <li><strong>0N1 Note</strong> — быстрая заметка для ИИ (текст, ссылки, фото и видео, сам определяет тип). <strong>0N1 Hub</strong> — полная личная заметка. <strong>0N1 Quick</strong> — 1 тап из буфера/Поделиться в «Разное» (текст, ссылки, фото и видео).</li>
           </ol>
           <div class="share-copy-col">
             <button type="button" class="action-chip share-tok-btn" id="copyShortcutTokenBtn">Скопировать токен</button>
@@ -449,9 +452,10 @@
       </div>
       <div class="modal-field">
         <label>Категория</label>
-        <div class="seg-2" id="newProjCatSwitch">
+        <div class="seg-2 seg-3" id="newProjCatSwitch">
           <button type="button" class="seg-2-btn active" data-cat="programs">Программы</button>
           <button type="button" class="seg-2-btn" data-cat="extensions">Расширения</button>
+          <button type="button" class="seg-2-btn" data-cat="mods">Моды</button>
         </div>
       </div>
       <div class="modal-field">
@@ -549,6 +553,6 @@
   <!-- Toast Bar -->
   <div class="toast-bar hidden" id="toastBar"></div>
 
-  <script src="app.js?v=22" defer></script>
+  <script src="app.js?v=23" defer></script>
 </body>
 </html>
