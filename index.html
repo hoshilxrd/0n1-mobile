@@ -16,7 +16,7 @@
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=23" />
+  <link rel="stylesheet" href="styles.css?v=24" />
 </head>
 <body>
   <canvas class="winter-snow-canvas" id="winterSnowCanvas" aria-hidden="true"></canvas>
@@ -87,6 +87,11 @@
                 <span class="winter-opt-label">Гирлянда-роса</span>
                 <span class="winter-switch small" role="switch" aria-checked="true"><span class="winter-switch-thumb"></span></span>
               </button>
+              <div class="winter-style-seg" data-winter-style="garlandStyle" role="radiogroup" aria-label="Стиль гирлянды">
+                <button type="button" class="winter-style-btn" data-val="mono">Моно</button>
+                <button type="button" class="winter-style-btn active" data-val="warm">Золото</button>
+                <button type="button" class="winter-style-btn" data-val="festive">Красный</button>
+              </div>
               <button type="button" class="winter-opt-row" data-winter-key="details">
                 <span class="winter-opt-label">Зимние детали</span>
                 <span class="winter-switch small" role="switch" aria-checked="true"><span class="winter-switch-thumb"></span></span>
@@ -553,6 +558,6 @@
   <!-- Toast Bar -->
   <div class="toast-bar hidden" id="toastBar"></div>
 
-  <script src="app.js?v=23" defer></script>
+  <script src="app.js?v=24" defer></script>
 </body>
 </html>
