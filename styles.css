@@ -330,8 +330,7 @@ body {
 /* Category Tab Switch (rounded rectangle, zero ovals) */
 .tabs {
   position: relative;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
   padding: 3px;
   border-radius: 10px;
   background: var(--bg-sidebar);
@@ -341,29 +340,29 @@ body {
   position: absolute;
   top: 3px;
   bottom: 3px;
-  left: 3px;
-  width: calc(50% - 3px);
+  left: 0;
+  width: 0;
   border-radius: 8px;
   background: var(--inverse);
-  will-change: transform;
-  transition: transform 0.16s cubic-bezier(0.2, 0.9, 0.2, 1);
+  will-change: transform, width;
+  transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.2, 1), width 0.18s cubic-bezier(0.2, 0.9, 0.2, 1);
   pointer-events: none;
-}
-.tabs.ext-active .tab-indicator {
-  transform: translate3d(100%, 0, 0);
 }
 .tabs button {
   position: relative;
   z-index: 1;
+  flex: 1 1 auto;
   height: 34px;
+  padding: 0 8px;
   border: 0;
   background: transparent;
   color: var(--muted);
-  font: 600 13.5px var(--font);
+  font: 600 12.5px var(--font);
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   cursor: pointer;
   transition: color 0.16s;
 }
@@ -1441,6 +1440,9 @@ body.kb-open .bottom-nav {
   border-radius: 9px;
   background: var(--surface);
   border: 1px solid var(--line);
+}
+.seg-2.seg-3 {
+  grid-template-columns: repeat(3, 1fr);
 }
 .seg-2-btn {
   height: 30px;
