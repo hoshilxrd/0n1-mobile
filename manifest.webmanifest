@@ -13,23 +13,23 @@
       "name": "Квик-заметка",
       "short_name": "Заметка",
       "url": "./?view=quickNotes",
-      "icons": [{ "src": "icons/icon-180.png?v=3", "sizes": "180x180", "type": "image/png" }]
+      "icons": [{ "src": "icons/icon-180.png?v=4", "sizes": "180x180", "type": "image/png" }]
     },
     {
       "name": "Лимиты AI",
       "short_name": "Лимиты",
       "url": "./?view=limits",
-      "icons": [{ "src": "icons/icon-180.png?v=3", "sizes": "180x180", "type": "image/png" }]
+      "icons": [{ "src": "icons/icon-180.png?v=4", "sizes": "180x180", "type": "image/png" }]
     }
   ],
   "icons": [
     {
-      "src": "icons/icon-180.png?v=3",
+      "src": "icons/icon-180.png?v=4",
       "sizes": "180x180",
       "type": "image/png"
     },
     {
-      "src": "icons/icon-512.png?v=3",
+      "src": "icons/icon-512.png?v=4",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
