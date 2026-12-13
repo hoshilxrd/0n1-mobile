@@ -2586,3 +2586,69 @@ body.winter-on.winter-fx-details .scramble-sign::after {
   color: rgba(206, 233, 255, 0.62);
   vertical-align: middle;
 }
+
+/* Quick Notes monochrome categories (v25) */
+.qn-cats-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0 6px;
+  margin-bottom: 4px;
+}
+.qn-cats-bar::-webkit-scrollbar {
+  display: none;
+}
+.qn-cat-chip {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--muted);
+  font: 500 12px var(--font);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.qn-cat-chip.active {
+  background: var(--inverse);
+  color: var(--on-inverse);
+  border-color: transparent;
+}
+.qn-cat-cnt {
+  font: 500 10.5px var(--mono);
+  opacity: 0.65;
+}
+.qn-foot-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.qn-card-cat {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font: 500 11px var(--font);
+  cursor: pointer;
+}
+.qn-card-cat.active {
+  color: var(--text);
+  border-color: var(--line-strong);
+  background: var(--fill-2);
+}
+.qn-cat-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
