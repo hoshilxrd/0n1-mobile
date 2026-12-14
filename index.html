@@ -16,7 +16,7 @@
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=30" />
+  <link rel="stylesheet" href="styles.css?v=31" />
 </head>
 <body>
   <div class="ios-top-guard" aria-hidden="true"></div>
@@ -146,6 +146,7 @@
         <!-- Sort + Add Bar -->
         <div class="list-toolbar">
           <div class="sort-chips" id="sortChips">
+            <button type="button" class="sort-chip hidden" id="sortChipGame" data-sort="game">По играм</button>
             <button type="button" class="sort-chip active" data-sort="lastDev">Разработка</button>
             <button type="button" class="sort-chip" data-sort="ideas">С идеями</button>
             <button type="button" class="sort-chip" data-sort="name">А–Я</button>
@@ -177,6 +178,11 @@
               <span class="scramble-track-box" id="scrambleTrackBox"></span>
               <span>by 0N1</span>
             </button>
+          </div>
+          <div class="detail-game-row hidden" id="detailGameRow">
+            <span class="detail-game-tag-lbl">Игра:</span>
+            <input class="detail-game-in" id="detailGameInput" type="text" list="mobModGamesDatalist" placeholder="RDR2, Steam..." />
+            <datalist id="mobModGamesDatalist"></datalist>
           </div>
           <div class="detail-dates-row">
             <span>Созд. <strong id="detailCreated">—</strong></span>
@@ -468,6 +474,10 @@
           <button type="button" class="seg-2-btn" data-cat="mods">Моды</button>
         </div>
       </div>
+      <div class="modal-field hidden" id="newProjGameField">
+        <label>Игра / платформа (для модов)</label>
+        <input class="vault-in" id="newProjGame" type="text" list="mobModGamesDatalist" placeholder="Например, RDR2 или Steam" />
+      </div>
       <div class="modal-field">
         <label>Версия (необязательно)</label>
         <input class="vault-in mono" id="newProjVer" type="text" placeholder="0.1.0" />
@@ -563,6 +573,6 @@
   <!-- Toast Bar -->
   <div class="toast-bar hidden" id="toastBar"></div>
 
-  <script src="app.js?v=30" defer></script>
+  <script src="app.js?v=31" defer></script>
 </body>
 </html>
