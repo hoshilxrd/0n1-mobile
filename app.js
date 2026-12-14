@@ -1172,6 +1172,7 @@
         ...sec,
         ...pri,
         id: lp.id,
+        game: (pri.game !== undefined && pri.game !== null) ? pri.game : (sec.game || ''),
         folderName: rp.folderName || lp.folderName || '',
         createdAt: rp.createdAt || lp.createdAt || todayIso(),
         lastDevAt: cmpIso(rp.lastDevAt, lp.lastDevAt) > 0 ? rp.lastDevAt : lp.lastDevAt,
@@ -3319,8 +3320,100 @@
     }
   }
 
+  let mobNormalSortBy = 'lastDev';
+  let mobModsSortBy = (() => {
+    try { return localStorage.getItem('0n1mob_mods_sort_v1') || 'game'; } catch { return 'game'; }
+  })();
+  const mobOpenGames = new Set((() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('0n1mob_open_games_v1') || '[]');
+      return Array.isArray(raw) ? raw : [];
+    } catch { return []; }
+  })());
+  function saveMobOpenGames() {
+    try { localStorage.setItem('0n1mob_open_games_v1', JSON.stringify([...mobOpenGames])); } catch {}
+  }
+  function getKnownMobModGames() {
+    const s = new Set();
+    (state.hubData.projects || []).forEach(p => {
+      if (String(p.category || '').toLowerCase() === 'mods' && p.game && p.game.trim()) s.add(p.game.trim());
+    });
+    return [...s].sort((a, b) => a.localeCompare(b, 'ru'));
+  }
+  function refreshMobGameDatalist() {
+    const dl = $('mobModGamesDatalist');
+    if (!dl) return;
+    dl.innerHTML = '';
+    getKnownMobModGames().forEach(g => {
+      const o = document.createElement('option');
+      o.value = g;
+      dl.appendChild(o);
+    });
+  }
+  function syncMobSortChips() {
+    const isMods = state.category === 'mods';
+    const gameChip = $('sortChipGame');
+    if (gameChip) gameChip.classList.toggle('hidden', !isMods);
+    if (!isMods && state.sortBy === 'game') state.sortBy = mobNormalSortBy;
+    document.querySelectorAll('#sortChips .sort-chip').forEach(b => b.classList.toggle('active', b.dataset.sort === state.sortBy));
+  }
+
+  function buildMobileProjRow(p, oi, ob, hideGameSuffix = false) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'proj-row';
+
+    const top = document.createElement('div');
+    top.className = 'proj-row-top';
+    const nw = document.createElement('div');
+    nw.className = 'proj-name-wrap';
+    const dot = document.createElement('span');
+    dot.className = 'stage-dot ' + (p.stage || '');
+    const name = document.createElement('span');
+    name.className = 'proj-name';
+    name.textContent = p.name || 'Без названия';
+    nw.append(dot, name);
+
+    const ver = document.createElement('span');
+    ver.className = 'proj-ver';
+    ver.textContent = p.version || '';
+    top.append(nw, ver);
+
+    const meta = document.createElement('div');
+    meta.className = 'proj-row-meta';
+    const dt = document.createElement('span');
+    const gameTag = (!hideGameSuffix && String(p.category || '').toLowerCase() === 'mods' && p.game && p.game.trim()) ? ` · ${p.game.trim()}` : '';
+    dt.textContent = formatRelDate(p.lastDevAt || p.createdAt) + gameTag;
+
+    const badges = document.createElement('div');
+    badges.className = 'proj-badges';
+    if (oi > 0) {
+      const b = document.createElement('span');
+      b.className = 'mini-badge ideas';
+      b.textContent = String(oi);
+      badges.appendChild(b);
+    }
+    if (ob > 0) {
+      const b = document.createElement('span');
+      b.className = 'mini-badge bugs';
+      b.textContent = String(ob);
+      badges.appendChild(b);
+    }
+    meta.append(dt, badges);
+    row.append(top, meta);
+    row.addEventListener('click', () => {
+      state.selectedId = p.id;
+      state.historyOpen = false;
+      state.draftTaskImages = { ideas: [], bugs: [] };
+      setView('detail');
+      renderDetail();
+    });
+    return row;
+  }
+
   function renderProjectsList() {
     state.viewDirty.projects = false;
+    syncMobSortChips();
     const projs = state.hubData.projects || [];
     let progCount = 0;
     let extCount = 0;
@@ -3335,7 +3428,7 @@
       else if (cat === 'mods') modsCount++;
       else if (cat === 'programs') progCount++;
       if (cat !== state.category) continue;
-      if (q && !(p.name || '').toLowerCase().includes(q) && !(p.lastChanges || '').toLowerCase().includes(q)) continue;
+      if (q && !(p.name || '').toLowerCase().includes(q) && !(p.game || '').toLowerCase().includes(q) && !(p.lastChanges || '').toLowerCase().includes(q)) continue;
       let oi = 0, ob = 0;
       if (p.ideas) for (const it of p.ideas) if (it.status !== 'done') oi++;
       if (p.bugs) for (const bg of p.bugs) if (bg.status !== 'done') ob++;
@@ -3376,56 +3469,81 @@
     }
 
     const frag = document.createDocumentFragment();
-    for (const { p, oi, ob } of list) {
-      const row = document.createElement('button');
-      row.type = 'button';
-      row.className = 'proj-row';
-
-      const top = document.createElement('div');
-      top.className = 'proj-row-top';
-      const nw = document.createElement('div');
-      nw.className = 'proj-name-wrap';
-      const dot = document.createElement('span');
-      dot.className = 'stage-dot ' + (p.stage || '');
-      const name = document.createElement('span');
-      name.className = 'proj-name';
-      name.textContent = p.name || 'Без названия';
-      nw.append(dot, name);
-
-      const ver = document.createElement('span');
-      ver.className = 'proj-ver';
-      ver.textContent = p.version || '';
-      top.append(nw, ver);
-
-      const meta = document.createElement('div');
-      meta.className = 'proj-row-meta';
-      const dt = document.createElement('span');
-      dt.textContent = formatRelDate(p.lastDevAt || p.createdAt);
-
-      const badges = document.createElement('div');
-      badges.className = 'proj-badges';
-      if (oi > 0) {
-        const b = document.createElement('span');
-        b.className = 'mini-badge ideas';
-        b.textContent = String(oi);
-        badges.appendChild(b);
+    if (!q && state.category === 'mods' && state.sortBy === 'game') {
+      const groupMap = new Map();
+      for (const item of list) {
+        const gName = (item.p.game || '').trim() || 'Без игры';
+        if (!groupMap.has(gName)) groupMap.set(gName, []);
+        groupMap.get(gName).push(item);
       }
-      if (ob > 0) {
-        const b = document.createElement('span');
-        b.className = 'mini-badge bugs';
-        b.textContent = String(ob);
-        badges.appendChild(b);
-      }
-      meta.append(dt, badges);
-      row.append(top, meta);
-      row.addEventListener('click', () => {
-        state.selectedId = p.id;
-        state.historyOpen = false;
-        state.draftTaskImages = { ideas: [], bugs: [] };
-        setView('detail');
-        renderDetail();
+      const groups = [...groupMap.entries()].sort((a, b) => {
+        if (a[0] === 'Без игры') return 1;
+        if (b[0] === 'Без игры') return -1;
+        const aMax = a[1].reduce((m, x) => Math.max(m, x.ts), 0);
+        const bMax = b[1].reduce((m, x) => Math.max(m, x.ts), 0);
+        return bMax - aMax;
       });
-      frag.appendChild(row);
+      for (const [gName, items] of groups) {
+        const isOpen = mobOpenGames.has(gName);
+        const gWrap = document.createElement('div');
+        gWrap.className = 'mod-game-group' + (isOpen ? ' open' : '');
+
+        const gCard = document.createElement('button');
+        gCard.type = 'button';
+        gCard.className = 'mod-game-card';
+        const gLeft = document.createElement('span');
+        gLeft.className = 'mod-game-left';
+        gLeft.innerHTML = '<svg class="mod-game-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>';
+        const gNm = document.createElement('span');
+        gNm.className = 'mod-game-name';
+        gNm.textContent = gName;
+        gLeft.appendChild(gNm);
+
+        const gRight = document.createElement('span');
+        gRight.className = 'mod-game-right';
+        const sumI = items.reduce((s, x) => s + x.oi, 0);
+        const sumB = items.reduce((s, x) => s + x.ob, 0);
+        if (!isOpen && sumI > 0) {
+          const b = document.createElement('span');
+          b.className = 'mini-badge ideas';
+          b.textContent = String(sumI);
+          gRight.appendChild(b);
+        }
+        if (!isOpen && sumB > 0) {
+          const b = document.createElement('span');
+          b.className = 'mini-badge bugs';
+          b.textContent = String(sumB);
+          gRight.appendChild(b);
+        }
+        const cnt = document.createElement('span');
+        cnt.className = 'mod-game-cnt';
+        cnt.textContent = String(items.length);
+        gRight.appendChild(cnt);
+
+        gCard.append(gLeft, gRight);
+        gCard.addEventListener('click', () => {
+          if (mobOpenGames.has(gName)) mobOpenGames.delete(gName);
+          else mobOpenGames.add(gName);
+          saveMobOpenGames();
+          renderProjectsList();
+        });
+
+        const children = document.createElement('div');
+        children.className = 'mod-game-children' + (isOpen ? '' : ' hidden');
+        if (isOpen) {
+          for (const { p, oi, ob } of items) {
+            children.appendChild(buildMobileProjRow(p, oi, ob, true));
+          }
+        }
+        gWrap.append(gCard, children);
+        frag.appendChild(gWrap);
+      }
+      container.appendChild(frag);
+      return;
+    }
+
+    for (const { p, oi, ob } of list) {
+      frag.appendChild(buildMobileProjRow(p, oi, ob, false));
     }
     container.appendChild(frag);
   }
@@ -3637,6 +3755,16 @@
     document.querySelectorAll('#stagePicker .stage-chip').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.stage === p.stage);
     });
+    const dGameRow = $('detailGameRow');
+    const dGameIn = $('detailGameInput');
+    if (dGameRow && dGameIn) {
+      const isMod = String(p.category || '').toLowerCase() === 'mods';
+      dGameRow.classList.toggle('hidden', !isMod);
+      if (isMod) {
+        refreshMobGameDatalist();
+        if (document.activeElement !== dGameIn) dGameIn.value = p.game || '';
+      }
+    }
 
     $('scrambleTrackBtn').classList.toggle('active', !!p.hasScramble);
     $('scrambleTrackBox').innerHTML = createTaskSvg(p.hasScramble ? 'done' : 'pending', 'ideas');
@@ -4460,6 +4588,8 @@
     btn.addEventListener('click', () => {
       if (state.category === btn.dataset.cat) return;
       state.category = btn.dataset.cat;
+      state.sortBy = state.category === 'mods' ? mobModsSortBy : mobNormalSortBy;
+      syncMobSortChips();
       document.querySelectorAll('#catTabs button').forEach(b => {
         b.setAttribute('aria-selected', b.dataset.cat === state.category ? 'true' : 'false');
       });
@@ -4473,12 +4603,25 @@
     btn.addEventListener('click', () => {
       if (state.sortBy === btn.dataset.sort) return;
       state.sortBy = btn.dataset.sort;
+      if (state.category === 'mods') {
+        mobModsSortBy = state.sortBy;
+        try { localStorage.setItem('0n1mob_mods_sort_v1', mobModsSortBy); } catch {}
+      } else {
+        mobNormalSortBy = state.sortBy;
+      }
       document.querySelectorAll('#sortChips .sort-chip').forEach(b => b.classList.toggle('active', b === btn));
       renderProjectsList();
     });
   });
 
   // Project Detail Edits (debounced IDB + granular in-place toggles!)
+  $('detailGameInput')?.addEventListener('input', e => {
+    const p = getSelectedProject();
+    if (!p) return;
+    p.game = e.target.value.trim();
+    markHubDirty(p, 350);
+  });
+  $('detailGameInput')?.addEventListener('blur', flushPendingCache);
   $('detailVersion').addEventListener('input', e => {
     const p = getSelectedProject();
     if (!p) return;
@@ -4769,11 +4912,18 @@
 
   // Add Project Modal
   let newProjCat = 'programs';
+  const syncAddModalGameField = () => {
+    const gf = $('newProjGameField');
+    if (gf) gf.classList.toggle('hidden', newProjCat !== 'mods');
+  };
   $('openAddProjBtn').addEventListener('click', () => {
     $('newProjName').value = '';
     $('newProjVer').value = '';
+    if ($('newProjGame')) $('newProjGame').value = '';
+    refreshMobGameDatalist();
     newProjCat = state.category;
     document.querySelectorAll('#newProjCatSwitch .seg-2-btn').forEach(b => b.classList.toggle('active', b.dataset.cat === newProjCat));
+    syncAddModalGameField();
     $('addProjModal').classList.remove('hidden');
     $('newProjName').focus();
   });
@@ -4781,6 +4931,7 @@
     b.addEventListener('click', () => {
       newProjCat = b.dataset.cat;
       document.querySelectorAll('#newProjCatSwitch .seg-2-btn').forEach(x => x.classList.toggle('active', x === b));
+      syncAddModalGameField();
     });
   });
   $('cancelAddProj').addEventListener('click', () => $('addProjModal').classList.add('hidden'));
@@ -4790,10 +4941,12 @@
     if (!name) return;
     const now = new Date().toISOString();
     const id = name.toLowerCase().replace(/[^a-z0-9а-яё]+/g, '-').replace(/^-|-$/g, '') || uid('proj');
+    const game = newProjCat === 'mods' ? ($('newProjGame')?.value || '').trim() : '';
     const proj = {
       id,
       name,
       category: newProjCat,
+      game,
       folderName: '',
       version: $('newProjVer').value.trim(),
       stage: 'ALPHA',
@@ -4809,6 +4962,7 @@
     };
     state.hubData.projects.unshift(proj);
     state.category = newProjCat;
+    if (game) { mobOpenGames.add(game); saveMobOpenGames(); }
     $('addProjModal').classList.add('hidden');
     markHubDirty(proj);
     state.selectedId = proj.id;
