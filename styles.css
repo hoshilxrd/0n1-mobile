@@ -79,6 +79,7 @@
 
 html {
   height: 100%;
+  height: 100dvh;
   background-color: #0d0d0e;
   color-scheme: dark;
   overflow: hidden;
@@ -87,6 +88,7 @@ html {
 body {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   background-color: #0d0d0e;
   color: var(--text);
   font-family: var(--font);
@@ -144,10 +146,12 @@ body {
   50% { opacity: 0.45; transform: scale(0.86); }
 }
 
-/* ==================== App Shell & Safe Area (Solid Edge-to-Edge on iOS 18/26 PWA — Zero Top Blur) ==================== */
+/* ==================== App Shell & Safe Area (iOS 26 Standalone PWA: Zero Top Blur & Zero Bottom Gap) ==================== */
+.ios-top-guard {
+  display: none;
+}
 .mobile-shell {
-  position: fixed;
-  inset: 0;
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -156,32 +160,38 @@ body {
   background: #0d0d0e;
   overflow: hidden;
 }
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html, body, .mobile-shell {
+    height: 100vh;
+  }
+  .ios-top-guard {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    height: max(env(safe-area-inset-top, 0px), 10px);
+    background-color: #0d0d0e;
+    z-index: 99990;
+    pointer-events: none;
+  }
+}
 
 .topbar {
-  position: relative;
+  position: sticky;
+  top: 0;
   z-index: 60;
   flex-shrink: 0;
-  padding: calc(env(safe-area-inset-top, 0px) + 10px) 15px 11px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 15px 11px;
   background: #0d0d0e;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
-  isolation: isolate;
   border-bottom: 1px solid rgba(255, 255, 255, 0.055);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-}
-.topbar::before {
-  content: '';
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: env(safe-area-inset-top, 0px);
-  background: #0d0d0e;
-  z-index: 65;
-  pointer-events: none;
 }
 .topbar-left, .topbar-right {
   display: flex;
@@ -2665,4 +2675,17 @@ body.winter-on.winter-fx-details .scramble-sign::after {
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--line);
+}
+
+.inline-note-link {
+  color: #9bc8ff;
+  text-decoration: underline;
+  text-decoration-color: rgba(155, 200, 255, 0.42);
+  text-underline-offset: 2.5px;
+  word-break: break-all;
+  cursor: pointer;
+}
+.inline-note-link:active {
+  color: #cce3ff;
+  opacity: 0.85;
 }
