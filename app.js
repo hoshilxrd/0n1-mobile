@@ -672,15 +672,59 @@
     return '';
   }
 
-  function enableLazyEditable(el, onCommit) {
-    el.addEventListener('click', () => {
+  function renderLinkifiedText(el, text) {
+    el.textContent = '';
+    const src = String(text || '');
+    if (!src) return;
+    const re = /(https?:\/\/[^\s<>"']+)/gi;
+    let lastIdx = 0;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      if (m.index > lastIdx) {
+        el.appendChild(document.createTextNode(src.slice(lastIdx, m.index)));
+      }
+      let rawUrl = m[0];
+      let trail = '';
+      while (rawUrl.length > 8 && /[.,;:!?)\]}]$/.test(rawUrl)) {
+        const ch = rawUrl[rawUrl.length - 1];
+        if (ch === ')' && (rawUrl.match(/\(/g) || []).length >= (rawUrl.match(/\)/g) || []).length) break;
+        trail = ch + trail;
+        rawUrl = rawUrl.slice(0, -1);
+      }
+      const a = document.createElement('a');
+      a.className = 'inline-note-link';
+      a.href = rawUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = rawUrl;
+      a.addEventListener('click', ev => { ev.stopPropagation(); });
+      el.appendChild(a);
+      if (trail) el.appendChild(document.createTextNode(trail));
+      lastIdx = m.index + m[0].length;
+    }
+    if (lastIdx < src.length) {
+      el.appendChild(document.createTextNode(src.slice(lastIdx)));
+    }
+  }
+
+  function getEditablePlainText(el) {
+    return String(el.innerText != null ? el.innerText : el.textContent || '').replace(/\r\n/g, '\n');
+  }
+
+  function enableLazyEditable(el, onCommit, opts = null) {
+    const linkify = !!(opts && opts.linkify);
+    const getRaw = (opts && opts.getRaw) || (() => getEditablePlainText(el));
+    el.addEventListener('click', e => {
+      if (e.target && e.target.closest && e.target.closest('a.inline-note-link')) return;
       if (el.contentEditable === 'true') return;
+      if (linkify) el.textContent = getRaw();
       el.contentEditable = 'true';
       el.focus();
     });
     el.addEventListener('blur', () => {
       el.contentEditable = 'false';
       onCommit();
+      if (linkify) renderLinkifiedText(el, getRaw());
     });
   }
 
@@ -3656,15 +3700,16 @@
     if ((note.content || '').trim()) {
       const body = document.createElement('div');
       body.className = 'vault-card-body';
-      body.textContent = note.content;
+      renderLinkifiedText(body, note.content);
       enableLazyEditable(body, () => {
-        if (body.textContent !== note.content) {
-          note.content = body.textContent;
+        const nextVal = getEditablePlainText(body);
+        if (nextVal !== note.content) {
+          note.content = nextVal;
           note.updatedAt = new Date().toISOString();
           syncCardSearchMeta();
           markVaultDirty(150);
         }
-      });
+      }, { linkify: true, getRaw: () => note.content || '' });
       card.appendChild(body);
     }
 
@@ -4009,9 +4054,9 @@
 
       const textEl = document.createElement('div');
       textEl.className = 'qn-text';
-      textEl.textContent = note.text || '';
+      renderLinkifiedText(textEl, note.text || '');
       enableLazyEditable(textEl, () => {
-        const val = textEl.textContent.trim();
+        const val = getEditablePlainText(textEl).trim();
         const hasImgs = Array.isArray(note.images) && note.images.length > 0;
         if (!val && !hasImgs) { deleteNote(); return; }
         if (val !== note.text) {
@@ -4019,7 +4064,7 @@
           note.updatedAt = new Date().toISOString();
           markHubDirty(null, 200);
         }
-      });
+      }, { linkify: true, getRaw: () => note.text || '' });
       card.appendChild(textEl);
 
       if (Array.isArray(note.images) && note.images.length > 0) {
@@ -5141,6 +5186,23 @@
   // =========================================================
   // 9. Bootstrap (1-Tx Offline Cache + Lazy Active View + Smart Sync)
   // =========================================================
+  function clearIosTopBlur() {
+    try {
+      const isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+      if (!isStandalone || !/iPhone|iPad|iPod/i.test(navigator.userAgent)) return;
+      const prev = document.getElementById('pwaBlurBuster');
+      if (prev) prev.remove();
+      const buster = document.createElement('div');
+      buster.id = 'pwaBlurBuster';
+      buster.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(13,13,14,0.01);pointer-events:none;';
+      document.body.appendChild(buster);
+      void buster.offsetWidth;
+      setTimeout(() => { try { buster.remove(); } catch {} }, 260);
+    } catch {}
+  }
+  window.addEventListener('load', clearIosTopBlur);
+  window.addEventListener('pageshow', clearIosTopBlur);
+
   async function bootstrap() {
     const params = new URLSearchParams(location.search);
     const shareUrl = params.get('share_url') || params.get('url') || '';
