@@ -2121,6 +2121,151 @@
     return relPath;
   }
 
+  async function copyMediaBetweenScopes(relPaths, fromScope, toScope) {
+    const out = [];
+    if (!Array.isArray(relPaths) || relPaths.length === 0) return out;
+    let queued = false;
+    for (const rel of relPaths) {
+      if (!rel) continue;
+      const srcRemote = fromScope === 'vault' ? `media/vault/${rel}` : `media/attachments/${rel}`;
+      try {
+        const blob = await loadMediaBlob(srcRemote);
+        if (!blob) continue;
+        const isVid = isVideoPath(rel) || (blob.type && blob.type.startsWith('video/'));
+        const extMatch = String(rel).match(/\.[a-z0-9]{2,5}$/i);
+        const ext = extMatch ? extMatch[0].toLowerCase() : (isVid ? '.mp4' : '.jpg');
+        const stamp = Date.now().toString(36) + '-' + uid().slice(0, 5);
+        const newRel = toScope === 'vault' ? `vault-${stamp}${ext}` : `quick-notes/mob-${stamp}${ext}`;
+        const dstRemote = toScope === 'vault' ? `media/vault/${newRel}` : `media/attachments/${newRel}`;
+        if (isVid) {
+          await DB.set('media', dstRemote, blob);
+        } else {
+          const tBlob = await createThumbBlob(blob, 240);
+          await DB.setMany('media', [[dstRemote, blob], ['thumb:' + dstRemote, tBlob]]);
+          state.thumbUrls.set(dstRemote, URL.createObjectURL(tBlob));
+        }
+        setBlobUrlLru(dstRemote, URL.createObjectURL(blob));
+        state.pendingUploads.push({ remotePath: dstRemote });
+        queued = true;
+        out.push(newRel);
+      } catch { }
+    }
+    if (queued) scheduleSaveCache(['pendingUploads'], 80);
+    return out;
+  }
+
+  async function moveQuickNoteToVault(note) {
+    if (!note) return;
+    const rawText = (note.text || '').trim();
+    const imgs = Array.isArray(note.images) ? note.images.filter(Boolean) : [];
+    if (!rawText && imgs.length === 0) return;
+
+    const cats = (state.vaultData.categories && state.vaultData.categories.length)
+      ? state.vaultData.categories
+      : (state.vaultData.categories = [...DEFAULT_CATS]);
+    const srcCat = (note.category || '').trim();
+    const matchedCat = cats.find(c => c.toLowerCase() === srcCat.toLowerCase()) || 'Разное';
+
+    let title = '';
+    let url = '';
+    let content = '';
+    if (isValidHttpUrl(rawText)) {
+      url = rawText;
+      title = extractDomainTitle(url);
+    } else if (rawText) {
+      const lines = rawText.split(/\r?\n/);
+      const first = (lines[0] || '').trim();
+      const rest = lines.slice(1).join('\n').trim();
+      if (isValidHttpUrl(first)) {
+        url = first;
+        title = rest ? rest.split(/\r?\n/)[0].trim().slice(0, 80) : extractDomainTitle(url);
+        content = rest;
+      } else {
+        title = first.slice(0, 80) || 'Заметка';
+        content = rest || (first.length > 80 ? rawText : '');
+      }
+    } else {
+      title = 'Вложение';
+    }
+
+    if (imgs.length > 0) showToast('Переношу медиа в «Личные»...');
+    const copiedImgs = await copyMediaBetweenScopes(imgs, 'project', 'vault');
+    const nowIso = new Date().toISOString();
+    const newVaultNote = {
+      id: uid(),
+      title,
+      category: matchedCat,
+      content,
+      url,
+      pinned: !!note.pinned,
+      createdAt: note.createdAt || nowIso,
+      updatedAt: nowIso,
+      images: copiedImgs
+    };
+
+    state.vaultData.notes = Array.isArray(state.vaultData.notes) ? state.vaultData.notes : [];
+    state.vaultData.notes.unshift(newVaultNote);
+    state.hubData.quickNotes = (state.hubData.quickNotes || []).filter(x => x.id !== note.id);
+    state.hubData.deletedQuickNoteIds = state.hubData.deletedQuickNoteIds || [];
+    if (!state.hubData.deletedQuickNoteIds.includes(note.id)) state.hubData.deletedQuickNoteIds.push(note.id);
+    if (state.qnMoveNoteId === note.id) state.qnMoveNoteId = null;
+
+    markHubDirty(null, 80);
+    markVaultDirty(120);
+    updateQuickNotesBadge();
+    renderQuickNotes();
+    if (state.view === 'vault') renderVaultGrid();
+    showToast('Перенесено в «Личные»');
+  }
+
+  async function moveVaultNoteToQuickNotes(note) {
+    if (!note) return;
+    const parts = [];
+    const seen = new Set();
+    for (const p of [note.title, note.url, note.content]) {
+      const t = (p || '').trim();
+      if (!t || seen.has(t)) continue;
+      if (t === 'Заметка' || t === 'Вложение' || t === 'Без названия') continue;
+      seen.add(t);
+      parts.push(t);
+    }
+    const text = parts.join('\n').trim();
+    const imgs = Array.isArray(note.images) ? note.images.filter(Boolean) : [];
+    if (!text && imgs.length === 0) return;
+
+    const qCats = Array.isArray(state.hubData.quickNoteCategories) && state.hubData.quickNoteCategories.length
+      ? state.hubData.quickNoteCategories
+      : ['Идеи', 'Рефы', 'Ссылки', 'Разное'];
+    const srcCat = (note.category || '').trim();
+    const matchedCat = qCats.find(c => c.toLowerCase() === srcCat.toLowerCase()) || 'Разное';
+
+    if (imgs.length > 0) showToast('Переношу медиа в «Для ИИ»...');
+    const copiedImgs = await copyMediaBetweenScopes(imgs, 'vault', 'project');
+    const nowIso = new Date().toISOString();
+    const newQn = {
+      id: uid(),
+      text: text || 'Вложение',
+      category: matchedCat,
+      pinned: !!note.pinned,
+      createdAt: note.createdAt || nowIso,
+      updatedAt: nowIso,
+      images: copiedImgs
+    };
+
+    state.hubData.quickNotes = Array.isArray(state.hubData.quickNotes) ? state.hubData.quickNotes : [];
+    state.hubData.quickNotes.unshift(newQn);
+    state.vaultData.notes = (state.vaultData.notes || []).filter(x => x.id !== note.id);
+    state.vaultData.deletedNoteIds = state.vaultData.deletedNoteIds || [];
+    if (!state.vaultData.deletedNoteIds.includes(note.id)) state.vaultData.deletedNoteIds.push(note.id);
+
+    markVaultDirty(80);
+    markHubDirty(null, 120);
+    updateQuickNotesBadge();
+    renderVaultGrid();
+    if (state.view === 'quickNotes') renderQuickNotes();
+    showToast('Перенесено в «Для ИИ»');
+  }
+
   // =========================================================
   // 6. Media Thumbnails (IntersectionObserver + 240px Thumbs) & Lightbox
   // =========================================================
@@ -3756,6 +3901,16 @@
       showToast('Скопировано');
     });
 
+    const toAiBtn = document.createElement('button');
+    toAiBtn.type = 'button';
+    toAiBtn.className = 'action-chip xs';
+    toAiBtn.textContent = '→ ИИ';
+    toAiBtn.title = 'Перенести в квик-заметки «Для ИИ»';
+    toAiBtn.addEventListener('click', () => {
+      toAiBtn.disabled = true;
+      moveVaultNoteToQuickNotes(note).finally(() => { toAiBtn.disabled = false; });
+    });
+
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'action-chip xs danger';
@@ -3772,7 +3927,7 @@
       }
     });
 
-    acts.append(mediaBtn, cpBtn, delBtn);
+    acts.append(toAiBtn, mediaBtn, cpBtn, delBtn);
     foot.append(dt, acts);
     card.appendChild(foot);
     return card;
@@ -4036,6 +4191,14 @@
 
       const swipeActs = document.createElement('div');
       swipeActs.className = 'swipe-actions';
+      const swVault = document.createElement('button');
+      swVault.type = 'button';
+      swVault.className = 'swipe-act-btn vault';
+      swVault.textContent = 'В личные';
+      swVault.addEventListener('click', () => {
+        swVault.disabled = true;
+        moveQuickNoteToVault(note).finally(() => { swVault.disabled = false; });
+      });
       const swMove = document.createElement('button');
       swMove.type = 'button';
       swMove.className = 'swipe-act-btn move';
@@ -4046,7 +4209,7 @@
       swDel.className = 'swipe-act-btn del';
       swDel.textContent = 'Удалить';
       swDel.addEventListener('click', deleteNote);
-      swipeActs.append(swMove, swDel);
+      swipeActs.append(swVault, swMove, swDel);
       wrap.appendChild(swipeActs);
 
       const card = document.createElement('div');
@@ -4199,7 +4362,7 @@
       }
 
       wrap.appendChild(card);
-      attachSwipeLeft(wrap, card, 152);
+      attachSwipeLeft(wrap, card, 232);
       frag.appendChild(wrap);
     }
     listEl.appendChild(frag);
