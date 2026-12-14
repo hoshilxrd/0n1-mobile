@@ -2694,3 +2694,103 @@ body.winter-on.winter-fx-details .scramble-sign::after {
   color: #cce3ff;
   opacity: 0.85;
 }
+
+/* ==================== Mods Game Grouping (v31) ==================== */
+.mod-game-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mod-game-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: var(--r-card);
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mod-game-group.open .mod-game-card {
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+.mod-game-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mod-game-chev {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: transform 0.18s ease, color 0.14s;
+}
+.mod-game-group.open .mod-game-chev {
+  transform: rotate(90deg);
+  color: var(--text);
+}
+.mod-game-name {
+  font: 600 14.5px var(--font);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mod-game-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.mod-game-cnt {
+  font: 500 11.5px var(--mono);
+  color: var(--muted);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--fill-1);
+}
+.mod-game-children {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 4px 12px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line-strong);
+}
+.mod-game-children.hidden {
+  display: none;
+}
+.detail-game-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+.detail-game-tag-lbl {
+  font: 500 12px var(--font);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.detail-game-in {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--fill-1);
+  color: var(--text);
+  font: 500 12.5px var(--font);
+  outline: none;
+}
+.detail-game-in:focus {
+  border-color: var(--line-strong);
+}
