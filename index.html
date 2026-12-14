@@ -2,23 +2,24 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
   <meta name="color-scheme" content="dark" />
   <meta name="theme-color" content="#0d0d0e" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <meta name="apple-mobile-web-app-title" content="0N1 Hub" />
-  <link rel="manifest" href="manifest.webmanifest?v=5" />
-  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=5" />
+  <link rel="manifest" href="manifest.webmanifest?v=6" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=6" />
   <title>0N1 Hub</title>
   <link rel="preconnect" href="https://api.github.com" crossorigin />
   <link rel="preload" href="fonts/inter-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=28" />
+  <link rel="stylesheet" href="styles.css?v=29" />
 </head>
 <body>
+  <div class="ios-top-guard" aria-hidden="true"></div>
   <canvas class="winter-snow-canvas" id="winterSnowCanvas" aria-hidden="true"></canvas>
 
   <!-- Ultra-light 120ms Splash (dot + 0N1) -->
@@ -562,6 +563,6 @@
   <!-- Toast Bar -->
   <div class="toast-bar hidden" id="toastBar"></div>
 
-  <script src="app.js?v=28" defer></script>
+  <script src="app.js?v=29" defer></script>
 </body>
 </html>
