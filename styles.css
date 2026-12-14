@@ -2106,6 +2106,11 @@ body.kb-open .bottom-nav {
   justify-content: center;
   white-space: nowrap;
 }
+.swipe-act-btn.vault {
+  background: #1b1b21;
+  color: var(--text-2);
+  border-right: 1px solid var(--line);
+}
 .swipe-act-btn.move {
   background: #23232a;
   color: var(--text);
