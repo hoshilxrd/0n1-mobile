@@ -1,16 +1,16 @@
-const CACHE_NAME = '0n1-mobile-shell-v28';
+const CACHE_NAME = '0n1-mobile-shell-v29';
 const SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=28',
-  './app.js?v=28',
-  './manifest.webmanifest?v=5',
+  './styles.css?v=29',
+  './app.js?v=29',
+  './manifest.webmanifest?v=6',
   './fonts/inter-cyrillic.woff2',
   './fonts/inter-latin.woff2',
   './fonts/jetbrains-mono-cyrillic.woff2',
   './fonts/jetbrains-mono-latin.woff2',
-  './icons/icon-180.png?v=5',
-  './icons/icon-512.png?v=5'
+  './icons/icon-180.png?v=6',
+  './icons/icon-512.png?v=6'
 ];
 
 self.addEventListener('install', event => {
